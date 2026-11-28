@@ -437,7 +437,7 @@ describe("VideoPlayer after a replace", () => {
     const before = w.find("video").attributes("src");
     // the stale stream errors out against the rewritten bytes
     w.find("video").element.dispatchEvent(new Event("error"));
-    await w.vm.$nextTick();
+    await flushPromises();
     expect(w.find(".video-error").exists()).toBe(true);
     await w.setProps({ item: { ...item, mtime: 2, size: 10 } });
     expect(w.find(".video-error").exists()).toBe(false);
@@ -496,6 +496,100 @@ describe("VideoPlayer error screen", () => {
     answerFirst({ kind: "hevc" });
     await flushPromises();
     expect(w.find(".video-error").text()).not.toContain("HEVC");
+  });
+});
+
+describe("VideoPlayer damaged start", () => {
+  const rectStub = () => ({ width: 800, height: 900, top: 0, left: 0, right: 800, bottom: 900, x: 0, y: 0, toJSON() {} }) as DOMRect;
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = original;
+    vi.mocked(invoke).mockReset();
+  });
+
+  type Action = { type: "seek"; seconds: number };
+  const act = (w: ReturnType<typeof mount>, a: Action) =>
+    (w.vm as unknown as { handleAction: (a: Action) => boolean }).handleAction(a);
+
+  // the scan answers `start`; the probe answers damaged
+  async function failOnce(start: unknown, showName = true) {
+    vi.mocked(invoke).mockImplementation((cmd) =>
+      Promise.resolve(cmd === "clean_start" ? start : { kind: "damaged" }),
+    );
+    HTMLElement.prototype.getBoundingClientRect = rectStub; // 16:9 in a tall wrap: a band above
+    const w = mount(VideoPlayer, { props: { item, showName } });
+    mounted.push(w);
+    const el = w.find("video").element as HTMLVideoElement;
+    Object.defineProperty(el, "videoWidth", { value: 1920, configurable: true });
+    Object.defineProperty(el, "videoHeight", { value: 1080, configurable: true });
+    Object.defineProperty(el, "duration", { value: 90, configurable: true });
+    Object.defineProperty(el, "currentTime", { value: 0, writable: true, configurable: true });
+    el.play = vi.fn().mockResolvedValue(undefined);
+    el.pause = vi.fn();
+    el.dispatchEvent(new Event("error"));
+    await flushPromises();
+    el.dispatchEvent(new Event("loadedmetadata"));
+    await w.vm.$nextTick();
+    return { w, el };
+  }
+
+  it("reloads from the clean start and says so beside the name", async () => {
+    const { w } = await failOnce(18.001);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("clean_start", { path: "/f/a.mp4" });
+    expect(vi.mocked(invoke)).not.toHaveBeenCalledWith("probe_video", expect.anything());
+    expect(w.find(".video-error").exists()).toBe(false);
+    expect(w.find("video").attributes("src")).toMatch(/#t=18\.001$/);
+    const parts = w.findAll(".file-name > span").map((x) => x.text());
+    expect(parts).toEqual(["a.mp4", "·", "First 0:18 didn't save"]);
+  });
+
+  it("shows the note alone when the name is hidden", async () => {
+    const { w } = await failOnce(18.001, false);
+    expect(w.find(".file-name").text()).toBe("First 0:18 didn't save");
+  });
+
+  it("never seeks into the damaged part", async () => {
+    const { w, el } = await failOnce(18.001);
+    el.currentTime = 20;
+    act(w, { type: "seek", seconds: -10 });
+    expect(el.currentTime).toBe(18.001);
+    el.currentTime = 20;
+    await w.find(".timeline").trigger("click", { clientX: 0 });
+    expect(el.currentTime).toBe(18.001);
+  });
+
+  it("trims from the clean start and loops back to it", async () => {
+    settings.video.loop = true;
+    const { w, el } = await failOnce(18.001);
+    expect(w.find("video").attributes("loop")).toBeUndefined();
+    el.currentTime = 90;
+    el.dispatchEvent(new Event("ended"));
+    expect(el.currentTime).toBe(18.001);
+    expect(el.play).toHaveBeenCalled();
+    await w.find("button[title='Trim clip']").trigger("click");
+    expect(w.text()).toContain("0:18.0");
+    settings.video.loop = false;
+  });
+
+  it("shows the error screen when there is no clean start", async () => {
+    const { w } = await failOnce(null);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("probe_video", { path: "/f/a.mp4" });
+    expect(w.find(".video-error").exists()).toBe(true);
+  });
+
+  it("a second error after the clean start goes to the error screen", async () => {
+    const { w, el } = await failOnce(18.001);
+    el.dispatchEvent(new Event("error"));
+    await flushPromises();
+    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(2);
+    expect(w.find(".video-error").exists()).toBe(true);
+  });
+
+  it("a new file starts over without the old clean start", async () => {
+    const { w } = await failOnce(18.001);
+    await w.setProps({ item: { ...item, path: "/f/b.mp4", name: "b.mp4" } });
+    expect(w.find("video").attributes("src")).not.toContain("#t=");
+    expect(w.find(".file-name").text()).toBe("b.mp4");
   });
 });
 

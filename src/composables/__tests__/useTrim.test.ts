@@ -26,6 +26,17 @@ describe("useTrim", () => {
     expect(t.inSec.value).toBeCloseTo(t.outSec.value - MIN_GAP, 5);
   });
 
+  it("a floor starts the in point there and keeps it from going earlier", () => {
+    const t = useTrim();
+    t.enter(30, 18);
+    expect(t.inSec.value).toBe(18);
+    t.setIn(5);
+    expect(t.inSec.value).toBe(18);
+    t.setIn(20);
+    expect(t.inSec.value).toBe(20);
+    expect(t.fromFraction(0.5)).toBe(15);
+  });
+
   it("fromFraction maps 0..1 into clip seconds, clamped", () => {
     const t = useTrim();
     t.enter(20);

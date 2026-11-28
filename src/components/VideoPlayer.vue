@@ -116,12 +116,12 @@ function toggleTrim() {
   if (!el || !Number.isFinite(el.duration)) return;
   el.pause();
   capped.value = settings.video.capByDefault;
-  trim.enter(el.duration);
+  trim.enter(el.duration, floor.value);
 }
 
 function onScrub(t: number) {
   const el = video.value;
-  if (el) el.currentTime = t;
+  if (el) el.currentTime = Math.max(floor.value, t);
 }
 
 async function onExport(
@@ -235,8 +235,18 @@ const showName = computed(() => props.showName === true && topGap.value >= NAME_
 // a replace rewrites the file at the same path; the version query makes it a
 // new url so the element and webview's media cache drop the old bytes. the
 // asset protocol only reads the path, so the query never reaches the disk
-const src = computed(
+const baseSrc = computed(
   () => `${convertFileSrc(props.item.path)}?v=${props.item.mtime}-${props.item.size}`,
+);
+// some saves open with junk where the video should be; the webview stops on it,
+// so such a clip loads from its first clean keyframe and never seeks before it
+const cleanStart = ref<number | null>(null);
+const floor = computed(() => cleanStart.value ?? 0);
+const src = computed(() =>
+  cleanStart.value === null ? baseSrc.value : `${baseSrc.value}#t=${cleanStart.value}`,
+);
+const note = computed(() =>
+  cleanStart.value === null ? "" : `First ${formatTime(cleanStart.value)} didn't save`,
 );
 
 const playing = ref(false);
@@ -277,8 +287,8 @@ function revTick(ts: number) {
   if (!el || shuttle.value !== "rev") return;
   const dt = revLastTs ? (ts - revLastTs) / 1000 : 0;
   revLastTs = ts;
-  const floor = trim.active.value ? trim.inSec.value : 0;
-  el.currentTime = Math.max(floor, el.currentTime - SHUTTLE_RATE * dt);
+  const stop = trim.active.value ? trim.inSec.value : floor.value;
+  el.currentTime = Math.max(stop, el.currentTime - SHUTTLE_RATE * dt);
   revRaf = requestAnimationFrame(revTick);
 }
 
@@ -294,7 +304,7 @@ function startShuttle(direction: 1 | -1) {
   shuttle.value = mode;
   if (mode === "fwd") {
     el.playbackRate = SHUTTLE_RATE;
-    el.play().catch(() => {});
+    play(el);
   } else {
     el.pause();
     el.playbackRate = priorRate;
@@ -517,10 +527,12 @@ onUnmounted(() => {
   closeConfirm();
 });
 
-watch(src, () => {
+watch(baseSrc, () => {
   // new file: reset transient state, keep volume and mute
   failed.value = false;
   failureHint.value = "";
+  cleanStart.value = null;
+  cleanChecked = false;
   currentTime.value = 0;
   duration.value = 0;
   speed.value = settings.video.defaultSpeed;
@@ -572,15 +584,44 @@ function hintFor(f: PlayFailure): string {
   }
 }
 
+// once per file: a second error after the clean start is a different problem
+let cleanChecked = false;
+
 async function onError() {
+  const from = baseSrc.value;
+  const path = props.item.path;
+  if (!cleanChecked) {
+    cleanChecked = true;
+    const start = await invoke<number | null>("clean_start", { path }).catch(() => null);
+    // another file may have opened while the scan ran
+    if (baseSrc.value !== from) return;
+    if (typeof start === "number" && start > 0) {
+      cleanStart.value = start;
+      return;
+    }
+  }
   failed.value = true;
-  const from = src.value;
-  const hint = await invoke<PlayFailure>("probe_video", { path: props.item.path }).then(
+  const hint = await invoke<PlayFailure>("probe_video", { path }).then(
     hintFor,
     () => "Windows couldn't decode this video.",
   );
   // another file may have opened while ffmpeg ran
-  if (src.value === from && failed.value) failureHint.value = hint;
+  if (baseSrc.value === from && failed.value) failureHint.value = hint;
+}
+
+// play() on an ended video restarts at 0, which a clip with a damaged start can't decode
+function play(el: HTMLVideoElement) {
+  if (el.ended && floor.value) el.currentTime = floor.value;
+  el.play().catch(() => {});
+}
+
+// the loop attribute also rewinds to 0, so such a clip loops by hand
+function onEnded() {
+  const el = video.value;
+  if (el && settings.video.loop && floor.value) {
+    el.currentTime = floor.value;
+    el.play().catch(() => {});
+  }
 }
 
 function togglePlay() {
@@ -593,7 +634,7 @@ function togglePlay() {
     ) {
       el.currentTime = trim.inSec.value;
     }
-    el.play().catch(() => {});
+    play(el);
     flashBadge("play");
   } else {
     el.pause();
@@ -604,7 +645,7 @@ function togglePlay() {
 function seekBy(seconds: number) {
   const el = video.value;
   if (!el) return;
-  el.currentTime = clampTime(el.currentTime + seconds, el.duration);
+  el.currentTime = Math.max(floor.value, clampTime(el.currentTime + seconds, el.duration));
 }
 
 function seekToFraction(e: MouseEvent) {
@@ -613,7 +654,7 @@ function seekToFraction(e: MouseEvent) {
   if (!el || !Number.isFinite(el.duration)) return;
   const rect = bar.getBoundingClientRect();
   const frac = (e.clientX - rect.left) / rect.width;
-  el.currentTime = clampTime(frac * el.duration, el.duration);
+  el.currentTime = Math.max(floor.value, clampTime(frac * el.duration, el.duration));
 }
 
 function setVolume(e: Event) {
@@ -693,14 +734,19 @@ const progress = computed(() =>
       <p v-if="failureHint" class="hint">{{ failureHint }}</p>
     </div>
     <div v-else ref="wrap" class="video-wrap">
-      <div v-if="showName" class="file-name">{{ item.name }}</div>
+      <div v-if="showName || note" class="file-name">
+        <span v-if="showName" class="name-text">{{ item.name }}</span>
+        <span v-if="showName && note" class="name-dot">·</span>
+        <span v-if="note" class="name-note">{{ note }}</span>
+      </div>
       <video
         ref="video"
         :src="src"
-        :loop="settings.video.loop"
+        :loop="settings.video.loop && !floor"
         class="video-el"
         @loadedmetadata="onLoadedMetadata"
         @timeupdate="onTimeUpdate"
+        @ended="onEnded"
         @play="playing = true"
         @pause="playing = false"
         @error="onError"
@@ -900,12 +946,23 @@ const progress = computed(() =>
   left: 12px;
   z-index: 5;
   max-width: 60%;
-  overflow: hidden;
+  display: flex;
+  gap: 6px;
   white-space: nowrap;
-  text-overflow: ellipsis;
   font-size: 12px;
   color: var(--color-neutral-300);
   pointer-events: none;
+}
+/* a long name gives way so the note stays readable */
+.name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.name-dot,
+.name-note {
+  flex: none;
+  color: var(--color-neutral-500);
 }
 .badge-layer {
   position: absolute;

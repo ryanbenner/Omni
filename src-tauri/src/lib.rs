@@ -2,6 +2,7 @@ mod scan;
 mod browse;
 mod export;
 mod probe;
+mod clean_start;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -36,7 +37,8 @@ pub fn run() {
             browse::copy_file_to_clipboard,
             export::export_clip,
             export::cancel_export,
-            probe::probe_video
+            probe::probe_video,
+            clean_start::clean_start
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

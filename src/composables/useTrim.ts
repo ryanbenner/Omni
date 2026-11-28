@@ -16,10 +16,13 @@ export function useTrim() {
   const inSec = ref(0);
   const outSec = ref(0);
   const duration = ref(0);
+  // earliest playable time; a clip with a damaged start can't trim before it
+  const floor = ref(0);
 
-  function enter(dur: number) {
+  function enter(dur: number, from = 0) {
     duration.value = dur;
-    inSec.value = 0;
+    floor.value = from;
+    inSec.value = from;
     outSec.value = dur;
     active.value = true;
   }
@@ -30,7 +33,7 @@ export function useTrim() {
 
   function setIn(t: number) {
     const max = Math.max(0, outSec.value - MIN_GAP);
-    inSec.value = Math.min(Math.max(0, t), max);
+    inSec.value = Math.min(Math.max(floor.value, t), max);
   }
 
   function setOut(t: number) {
