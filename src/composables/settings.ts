@@ -5,8 +5,8 @@ import { defaultKeybinds, validateKeybinds, type Keybinds } from "./keybinds";
 export type ZoomStep = "fine" | "normal" | "coarse";
 export const ZOOM_STEP_NAMES: readonly ZoomStep[] = ["fine", "normal", "coarse"];
 
-export type ReopenMode = "off" | "folder" | "file";
-export const REOPEN_MODES: readonly ReopenMode[] = ["off", "folder", "file"];
+export type LaunchMode = "home" | "folder" | "file" | "drives";
+export const LAUNCH_MODES: readonly LaunchMode[] = ["home", "folder", "file", "drives"];
 
 export const SKIP_STEPS: readonly number[] = [3, 5, 10, 15];
 // 0 turns hold-to-speed-up off
@@ -20,7 +20,8 @@ export interface Settings {
     offerResume: boolean;
     wrapAround: boolean;
     showHidden: boolean;
-    reopen: ReopenMode;
+    launch: LaunchMode;
+    homeFolder: string | null;
     confirmDelete: boolean;
     openPinFirst: boolean;
   };
@@ -51,7 +52,8 @@ export const DEFAULTS: Settings = {
     offerResume: false,
     wrapAround: false,
     showHidden: false,
-    reopen: "off",
+    launch: "home",
+    homeFolder: null,
     confirmDelete: true,
     openPinFirst: false,
   },
@@ -109,9 +111,15 @@ function apply(saved: unknown) {
   if (isBool(g.offerResume)) settings.general.offerResume = g.offerResume;
   if (isBool(g.wrapAround)) settings.general.wrapAround = g.wrapAround;
   if (isBool(g.showHidden)) settings.general.showHidden = g.showHidden;
-  if (typeof g.reopen === "string" && REOPEN_MODES.includes(g.reopen as ReopenMode)) {
-    settings.general.reopen = g.reopen as ReopenMode;
+  if (typeof g.launch === "string" && LAUNCH_MODES.includes(g.launch as LaunchMode)) {
+    settings.general.launch = g.launch as LaunchMode;
+  } else if (g.reopen === "off") {
+    // the old reopen setting, before launch existed
+    settings.general.launch = "home";
+  } else if (g.reopen === "folder" || g.reopen === "file") {
+    settings.general.launch = g.reopen;
   }
+  if (typeof g.homeFolder === "string" && g.homeFolder !== "") settings.general.homeFolder = g.homeFolder;
   if (isBool(g.confirmDelete)) settings.general.confirmDelete = g.confirmDelete;
   if (isBool(g.openPinFirst)) settings.general.openPinFirst = g.openPinFirst;
   if (typeof v.defaultSpeed === "number" && SPEEDS.includes(v.defaultSpeed)) {

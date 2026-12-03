@@ -78,8 +78,8 @@ watch(
 );
 
 async function reopenLast() {
-  const mode = settings.general.reopen;
-  if (mode === "off") return;
+  const mode = settings.general.launch;
+  if (mode !== "file" && mode !== "folder") return;
   let stored: string | null = null;
   try {
     stored = localStorage.getItem(LAST_FILE_KEY);

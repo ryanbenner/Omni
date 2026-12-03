@@ -743,7 +743,7 @@ describe("App reopen at launch", () => {
 
   it("mode file reopens the stored file", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     const w = await mountApp();
     expect(invokeMock).toHaveBeenCalledWith("scan_media", { path: "/p/a.jpg", showHidden: false });
     expect(w.find(".empty").exists()).toBe(false);
@@ -752,7 +752,7 @@ describe("App reopen at launch", () => {
 
   it("mode file with the file gone falls back to its folder", async () => {
     localStorage.setItem("mv-last-file", "/p/gone.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     vi.mocked(exists).mockImplementation((p) => Promise.resolve(p !== "/p/gone.jpg"));
     const w = await mountApp();
     await flushPromises();
@@ -764,7 +764,7 @@ describe("App reopen at launch", () => {
 
   it("mode folder reveals the folder and leaves the stage empty", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "folder";
+    settings.general.launch = "folder";
     const w = await mountApp();
     await flushPromises();
     expect(invokeMock).not.toHaveBeenCalledWith("scan_media", expect.anything());
@@ -775,7 +775,7 @@ describe("App reopen at launch", () => {
 
   it("a stored file whose folder is also gone does nothing", async () => {
     localStorage.setItem("mv-last-file", "/gone/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     vi.mocked(exists).mockResolvedValue(false);
     const w = await mountApp();
     await flushPromises();
@@ -788,7 +788,7 @@ describe("App reopen at launch", () => {
 
   it("a stored collage path is ignored", async () => {
     localStorage.setItem("mv-last-file", "/p/w.collage");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     const w = await mountApp();
     await flushPromises();
     expect(invokeMock).not.toHaveBeenCalledWith("scan_media", expect.anything());
@@ -799,7 +799,7 @@ describe("App reopen at launch", () => {
 
   it("a file on the command line wins over reopen", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     vi.mocked(getMatches).mockResolvedValueOnce({ args: { file: { value: "/p/cli.mp4" } } } as never);
     const w = await mountApp();
     expect(invokeMock).toHaveBeenCalledWith("scan_media", { path: "/p/cli.mp4", showHidden: false });
@@ -809,7 +809,7 @@ describe("App reopen at launch", () => {
 
   it("a pending folder is revealed when the hidden sidebar is shown later", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "folder";
+    settings.general.launch = "folder";
     settings.general.sidebarAtLaunch = false;
     const w = await mountApp();
     await flushPromises();
@@ -823,7 +823,7 @@ describe("App reopen at launch", () => {
 
   it("a file the user opens while reopen is still checking wins", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     let resolveExists!: (v: boolean) => void;
     vi.mocked(exists).mockImplementationOnce(() => new Promise<boolean>((r) => (resolveExists = r)));
     const w = await mountApp();
@@ -838,7 +838,7 @@ describe("App reopen at launch", () => {
 
   it("a command-line file that fails to open still wins over reopen", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     vi.mocked(getMatches).mockResolvedValueOnce({ args: { file: { value: "/p/bad.mp4" } } } as never);
     const base = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation((cmd: string, args?: { path?: string }) =>
@@ -852,7 +852,7 @@ describe("App reopen at launch", () => {
 
   it("opening a collage drops a pending folder", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "folder";
+    settings.general.launch = "folder";
     settings.general.sidebarAtLaunch = false;
     const w = await mountApp();
     await flushPromises();

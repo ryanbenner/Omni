@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { type ReopenMode } from "../../composables/settings";
+import { type LaunchMode } from "../../composables/settings";
 import { draft } from "../../composables/settingsDraft";
 import SettingRow from "./SettingRow.vue";
 import SettingToggle from "./SettingToggle.vue";
 import SettingSelect from "./SettingSelect.vue";
 
-const reopenOptions: { value: ReopenMode; label: string }[] = [
-  { value: "off", label: "Nothing" },
+const reopenOptions: { value: LaunchMode; label: string }[] = [
+  { value: "home", label: "Nothing" },
   { value: "folder", label: "Last folder" },
   { value: "file", label: "Last folder and file" },
 ];
@@ -29,7 +29,7 @@ const reopenOptions: { value: ReopenMode; label: string }[] = [
     label="Reopen at launch"
     description="Applies the next time Omni starts. Opening a file directly takes priority."
   >
-    <SettingSelect v-model="draft.general.reopen" :options="reopenOptions" />
+    <SettingSelect v-model="draft.general.launch" :options="reopenOptions" />
   </SettingRow>
   <SettingRow
     label="Open the first file when opening a pin"

@@ -36,8 +36,8 @@ describe("GeneralSettings", () => {
     const sel = w.find("select");
     expect(sel.findAll("option").map((o) => o.text())).toEqual(["Nothing", "Last folder", "Last folder and file"]);
     await sel.setValue("folder");
-    expect(draft.general.reopen).toBe("folder");
-    expect(settings.general.reopen).toBe("off");
+    expect(draft.general.launch).toBe("folder");
+    expect(settings.general.launch).toBe("home");
   });
 
   it("the toggles write the draft, not the store", async () => {
