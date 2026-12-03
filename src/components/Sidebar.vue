@@ -59,13 +59,16 @@ watch(
 );
 
 // the folder the grid shows, while no file is open: centered when the tree
-// appears with it, moved the minimum afterwards, as files are
+// appears with it, moved the minimum afterwards, as files are. a folder the
+// breadcrumb shows is already in view (a pin click puts its row there), so
+// only a folder neither on screen nor in the breadcrumb moves the tree
 watch(
   () => (props.currentPath === null ? tree.viewDir.value : null),
   async (dir, old) => {
     const block = old === undefined ? "center" : "nearest";
     if (!dir) return;
     await nextTick();
+    if (crumbChain().some((r) => r.path === dir)) return;
     root.value?.querySelector(".tree-row.selected")?.scrollIntoView({ block });
   },
   { immediate: true },
@@ -149,17 +152,20 @@ function chainAbove(i: number, includeSelf: boolean): TreeRow[] {
   }
   return out;
 }
-function updateStack() {
+// the folders the breadcrumb shows at the tree's current scroll position,
+// read from the layout so it is right even before the scroll event lands
+function crumbChain(): TreeRow[] {
   const el = scroller();
   const first = el?.querySelector<HTMLElement>(".tree-row");
-  let next: TreeRow[] = [];
-  if (el && first) {
-    // rows are a fixed height, so the row at the top edge is arithmetic
-    const start = first.getBoundingClientRect().top - el.getBoundingClientRect().top;
-    const hidden = Math.max(0, -start);
-    const i = Math.min(Math.floor(hidden / ROW_H), tree.rows.value.length - 1);
-    next = chainAbove(i, hidden > i * ROW_H);
-  }
+  if (!el || !first) return [];
+  // rows are a fixed height, so the row at the top edge is arithmetic
+  const start = first.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  const hidden = Math.max(0, -start);
+  const i = Math.min(Math.floor(hidden / ROW_H), tree.rows.value.length - 1);
+  return chainAbove(i, hidden > i * ROW_H);
+}
+function updateStack() {
+  const next = crumbChain();
   if (next.map((r) => r.path).join("\0") !== stack.value.map((r) => r.path).join("\0")) {
     stack.value = next;
     fitCrumbs();

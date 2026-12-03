@@ -807,6 +807,68 @@ describe("Sidebar browse navigation", () => {
     w2.unmount();
   });
 
+  it("a pin click while browsing leaves the pin heading the breadcrumb", async () => {
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+      if (cmd === "list_drives") return Promise.resolve([{ path: "C:\\", name: "C:" }]);
+      if (cmd === "read_dir_entries") {
+        if (args?.path === "C:\\") return Promise.resolve({ folders: [{ path: "C:\\A", name: "A" }], files: [] });
+        if (args?.path === "C:\\A")
+          return Promise.resolve({
+            folders: [],
+            files: [
+              { path: "C:\\A\\x.jpg", name: "x.jpg", mediaKind: "image", mtime: 2, size: 1 },
+              { path: "C:\\A\\y.jpg", name: "y.jpg", mediaKind: "image", mtime: 1, size: 1 },
+            ],
+          });
+      }
+      return Promise.reject(`unexpected ${cmd}`);
+    });
+    localStorage.setItem("mv-pins", JSON.stringify([{ path: "C:\\A", name: "A", count: 0 }]));
+
+    // a scroller of 26px rows: each row's top is its slot minus how far the tree has scrolled
+    let scrollTop = 0;
+    const ops: string[] = [];
+    const rect = Element.prototype.getBoundingClientRect;
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const i = [...document.querySelectorAll(".scroll .tree-row")].indexOf(this);
+      return { top: i < 0 ? 0 : i * 26 - scrollTop } as DOMRect;
+    };
+    Element.prototype.scrollBy = function (_x: number, y: number) {
+      scrollTop += y;
+      ops.push(`scrollBy ${y}`);
+    } as typeof Element.prototype.scrollBy;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      ops.push(`scrollIntoView ${this.getAttribute("title")}`);
+    };
+
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: {
+        currentPath: null,
+        currentFolder: null,
+        browsing: true,
+        // the app answers openFolder by moving the shared tree there
+        onOpenFolder: (p: string) => tree.navigateTo(p, null),
+      },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    ops.length = 0;
+    await w.find(".pin-row").trigger("click");
+    await flushPromises();
+
+    expect(tree.viewDir.value).toBe("C:\\A");
+    // A sits one row above the top edge, where the breadcrumb shows it, and nothing pulls it back
+    expect(ops).toEqual(["scrollBy 52"]);
+
+    Element.prototype.getBoundingClientRect = rect;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    w.unmount();
+  });
+
   it("the pin of the viewed folder is highlighted", async () => {
     localStorage.setItem(
       "mv-pins",
