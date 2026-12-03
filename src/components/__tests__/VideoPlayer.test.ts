@@ -393,6 +393,22 @@ describe("VideoPlayer back button", () => {
   });
 });
 
+describe("VideoPlayer back button on a failed file", () => {
+  it("the error screen keeps a visible back button that emits back", async () => {
+    vi.mocked(invoke).mockResolvedValue({ kind: "damaged" });
+    const w = mount(VideoPlayer, { props: { item } });
+    mounted.push(w);
+    w.find("video").element.dispatchEvent(new Event("error"));
+    await flushPromises();
+    expect(w.find(".video-error").exists()).toBe(true);
+    const btn = w.find(".back-btn");
+    expect(btn.exists()).toBe(true);
+    expect(btn.classes()).not.toContain("hidden");
+    await btn.trigger("click");
+    expect(w.emitted("back")).toHaveLength(1);
+  });
+});
+
 describe("VideoPlayer delete confirmation", () => {
   beforeEach(() => {
     localStorage.clear();

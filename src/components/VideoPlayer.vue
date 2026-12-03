@@ -730,6 +730,16 @@ const progress = computed(() =>
     @pointerleave="hideControls"
   >
     <div v-if="failed" class="video-error">
+      <!-- always shown: there are no controls here to wake it -->
+      <div class="top-left">
+        <button
+          class="back-btn"
+          title="Back to folder"
+          @click="emit('back'); ($event.currentTarget as HTMLElement).blur()"
+        >
+          <i class="ph ph-arrow-left" />
+        </button>
+      </div>
       <p>Couldn't play {{ item.name }}.</p>
       <p v-if="failureHint" class="hint">{{ failureHint }}</p>
     </div>
@@ -1074,6 +1084,7 @@ const progress = computed(() =>
 }
 .video-error {
   flex: 1;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
