@@ -1098,6 +1098,34 @@ describe("App navigation", () => {
     w.unmount();
   });
 
+  it("home snaps the home folder to the top of the tree", async () => {
+    const base = invokeMock.getMockImplementation()!;
+    const sub: Record<string, string> = { "/": "/home", "/home": "/home/clips" };
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+      if (cmd === "list_drives") return Promise.resolve([{ path: "/", name: "/" }]);
+      const dir = sub[args?.path ?? ""];
+      if (cmd === "read_dir_entries" && dir)
+        return Promise.resolve({ folders: [{ path: dir, name: dir.split("/").pop() }], files: [] });
+      return base(cmd, args);
+    });
+    const { scrollBy: noScrollBy, scrollIntoView: noScrollIntoView } = Element.prototype;
+    const scrollBy = vi.fn();
+    Element.prototype.scrollBy = scrollBy;
+    Element.prototype.scrollIntoView = () => {};
+    settings.general.homeFolder = "/home/clips";
+    const w = await mountApp();
+    await app(w).openFile("/p/a.jpg");
+    await flushPromises();
+    scrollBy.mockClear();
+    await step(w, "home");
+    // rects are all zero in jsdom, so the move is just the one-row offset that
+    // tucks home's row under the breadcrumb
+    expect(scrollBy).toHaveBeenLastCalledWith(0, 26);
+    Element.prototype.scrollBy = noScrollBy;
+    Element.prototype.scrollIntoView = noScrollIntoView;
+    w.unmount();
+  });
+
   it("deleting the last file in a folder lands on the folder grid", async () => {
     const base = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation((cmd: string, args?: { path?: string }) =>

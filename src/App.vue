@@ -37,6 +37,7 @@ provide(TREE_KEY, tree);
 const nav = createHistory();
 const viewer = ref<InstanceType<typeof Viewer> | null>(null);
 const sidebarOpen = ref(settings.general.sidebarAtLaunch);
+const sidebar = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsOpen = ref(false);
 const settingsModal = ref<InstanceType<typeof SettingsModal> | null>(null);
 
@@ -192,6 +193,8 @@ async function goHome() {
   const home = settings.general.homeFolder;
   if (!home || !(await closeWall())) return;
   await goFolder(home);
+  // home heads the tree, as a pin does; unless a newer move overtook it
+  if (tree.viewDir.value === home) sidebar.value?.snapToTop(home);
 }
 
 // prev/next, deletes and renames move the list inside the open file's folder;
@@ -549,6 +552,7 @@ defineExpose({ openFile, enterCollage });
     <div class="body-row">
       <Sidebar
         v-if="sidebarOpen"
+        ref="sidebar"
         :inert="settingsOpen || undefined"
         :current-path="collageOpen ? wallSelected : sidebarFile"
         :current-folder="currentFolder"

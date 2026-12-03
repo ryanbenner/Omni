@@ -212,6 +212,13 @@ function scrollRowTo(path: string, y: number) {
   el.scrollBy(0, rowEl.getBoundingClientRect().top - el.getBoundingClientRect().top - y);
 }
 
+// a folder's row scrolls just out of view so it heads the breadcrumb with its
+// contents right under: a pin click, and home from the app
+async function snapToTop(dir: string) {
+  await nextTick();
+  scrollRowTo(dir, -ROW_H);
+}
+
 // closing a folder from the stack leaves it as the first row under the rest
 async function stackClick(row: TreeRow) {
   await tree.toggle(row.path);
@@ -357,10 +364,7 @@ async function pinClick(pin: Pin) {
   const opened = await tree.pinClick(pin);
   if (props.browsing) emit("openFolder", pin.path);
   if (!opened) return;
-  await nextTick();
-  // the pin's row scrolls just out of view so it heads the breadcrumb with
-  // its contents right under
-  scrollRowTo(pin.path, -ROW_H);
+  await snapToTop(pin.path);
   if (settings.general.openPinFirst) {
     const first = firstFileIn(pin.path);
     if (first) emit("openFile", first);
@@ -496,7 +500,7 @@ function refreshDir(dirPath: string) {
 function reloadOpen() {
   tree.resync();
 }
-defineExpose({ refreshDir, reloadOpen });
+defineExpose({ refreshDir, reloadOpen, snapToTop });
 
 async function onDeleted(path: string) {
   await tree.refresh(parentDir(path));

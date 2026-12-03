@@ -869,6 +869,40 @@ describe("Sidebar browse navigation", () => {
     w.unmount();
   });
 
+  it("snapToTop leaves a folder the tree just moved to heading the breadcrumb", async () => {
+    let scrollTop = 0;
+    const rect = Element.prototype.getBoundingClientRect;
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const i = [...document.querySelectorAll(".scroll .tree-row")].indexOf(this);
+      return { top: i < 0 ? 0 : i * 26 - scrollTop } as DOMRect;
+    };
+    Element.prototype.scrollBy = function (_x: number, y: number) {
+      scrollTop += y;
+    } as typeof Element.prototype.scrollBy;
+    Element.prototype.scrollIntoView = () => {};
+
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    // the app moves the tree home, then snaps it, without waiting for a render
+    await tree.navigateTo("C:\\B", null);
+    await (w.vm as unknown as { snapToTop: (dir: string) => Promise<void> }).snapToTop("C:\\B");
+    await flushPromises();
+
+    // rows C:, A, B, C: B's row sits one row above the top edge
+    expect(scrollTop).toBe(3 * 26);
+
+    Element.prototype.getBoundingClientRect = rect;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    w.unmount();
+  });
+
   it("the pin of the viewed folder is highlighted", async () => {
     localStorage.setItem(
       "mv-pins",
