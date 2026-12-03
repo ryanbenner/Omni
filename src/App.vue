@@ -20,7 +20,7 @@ import { parentDir } from "./composables/pathUtils";
 import { extOf } from "./composables/useImageSave";
 import { emptyDoc, readCollage, COLLAGE_EXT } from "./composables/collageFile";
 import type { Command } from "./composables/keymap";
-import type { CollageDoc, ViewerAction } from "./types";
+import type { AppAction, CollageDoc, ViewerAction } from "./types";
 
 // loaded on first entry so the viewer's startup never pays for the wall
 const CollageWall = defineAsyncComponent(() => import("./components/CollageWall.vue"));
@@ -132,10 +132,10 @@ const currentFolder = computed(() =>
   list.current.value ? parentDir(list.current.value.path) : null,
 );
 
-function applyApp(action: { type: "prevFile" | "nextFile" }) {
+function applyApp(action: AppAction) {
   if (collageOpen.value) return;
   if (action.type === "prevFile") list.prev();
-  else list.next();
+  else if (action.type === "nextFile") list.next();
 }
 
 function onCommand(cmd: Command) {

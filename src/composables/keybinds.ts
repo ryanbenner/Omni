@@ -3,18 +3,20 @@ import type { StageKind } from "../types";
 export type Scope = "general" | "video" | "image" | "pdf" | "collage";
 export type Screen = StageKind;
 export type ActionId =
-  | "prevFile" | "nextFile" | "playPause" | "seekBack" | "seekForward" | "stepBack" | "stepForward" | "mute" | "fullscreen" | "trimIn" | "trimOut" | "exitTrim" | "imageFit" | "imageResetZoom" | "imageRotate" | "enterCollage" | "pdfPrevPage" | "pdfNextPage" | "pdfFirstPage" | "pdfLastPage" | "pdfFit" | "pdfResetZoom" | "collageSave" | "collageSaveAs" | "collageLock" | "collageRotate" | "collageRemove" | "collageDeselect" | "collageFitAll" | "collageResetZoom" | "collageExport" | "collageMemory" | "collageExit";
+  | "prevFile" | "nextFile" | "back" | "forward" | "playPause" | "seekBack" | "seekForward" | "stepBack" | "stepForward" | "mute" | "fullscreen" | "trimIn" | "trimOut" | "exitTrim" | "imageFit" | "imageResetZoom" | "imageRotate" | "enterCollage" | "pdfPrevPage" | "pdfNextPage" | "pdfFirstPage" | "pdfLastPage" | "pdfFit" | "pdfResetZoom" | "collageSave" | "collageSaveAs" | "collageLock" | "collageRotate" | "collageRemove" | "collageDeselect" | "collageFitAll" | "collageResetZoom" | "collageExport" | "collageMemory" | "collageExit";
 export type Keybinds = Record<ActionId, string | null>;
 export interface ActionDef {
   id: ActionId;
   scope: Scope;
   label: string;
-  default: string;
+  default: string | null;
 }
 
 export const ACTIONS: readonly ActionDef[] = [
   { id: "prevFile", scope: "general", label: "Previous file", default: "ArrowLeft" },
   { id: "nextFile", scope: "general", label: "Next file", default: "ArrowRight" },
+  { id: "back", scope: "general", label: "Back", default: null },
+  { id: "forward", scope: "general", label: "Forward", default: null },
   { id: "playPause", scope: "video", label: "Play / pause", default: "Space" },
   { id: "seekBack", scope: "video", label: "Seek back", default: "q" },
   { id: "seekForward", scope: "video", label: "Seek forward", default: "e" },
@@ -57,7 +59,7 @@ export const KEYBIND_GROUPS: readonly { scope: Scope; label: string }[] = [
 ];
 
 export const SCOPE_SCREENS: Record<Scope, readonly Screen[]> = {
-  general: ["video", "image", "pdf"],
+  general: ["video", "image", "pdf", "browse"],
   video: ["video"],
   image: ["image"],
   pdf: ["pdf"],
@@ -173,7 +175,7 @@ export function validateKeybinds(saved: unknown): Keybinds {
       (typeof v === "string" && isCanonical(v) && (v === a.default || bindableCombo(a.id, v) === v));
     const candidate = ok ? (v as string | null) : a.default;
     if (candidate === null || !findConflict(out, a.id, candidate)) out[a.id] = candidate;
-    else if (!findConflict(out, a.id, a.default)) out[a.id] = a.default;
+    else if (a.default === null || !findConflict(out, a.id, a.default)) out[a.id] = a.default;
   }
   return out;
 }

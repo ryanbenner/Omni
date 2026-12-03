@@ -71,7 +71,11 @@ export function resolveKey(e: KeyInput, kind: StageKind | null): Command | null 
 
   const id = findAction(combo, kind);
   if (id === "seekBack" || id === "seekForward") return seek(id, false);
-  if (id === "prevFile" || id === "nextFile") return { target: "app", action: { type: id } };
+  if (id === "prevFile" || id === "nextFile") {
+    // the browse grid owns the arrow keys
+    return kind === "browse" ? null : { target: "app", action: { type: id } };
+  }
+  if (id === "back" || id === "forward") return { target: "app", action: { type: id } };
   if (id) {
     const action = VIEWER_ACTIONS[id];
     return action ? { target: "viewer", action } : null;
