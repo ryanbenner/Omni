@@ -4,6 +4,7 @@ import { watch as watchDir, type UnwatchFn } from "@tauri-apps/plugin-fs";
 import type { DirListing, DriveInfo, MediaKind, Pin } from "../types";
 import { ancestorDirs, displayLabel } from "./pathUtils";
 import { settings } from "./settings";
+import { sortFiles } from "./sortOrder";
 
 export interface TreeRow {
   path: string;
@@ -313,7 +314,8 @@ export function useFileTree(openFile: (path: string) => void) {
     for (const f of n.listing.folders) {
       walk(f.path, f.name, "folder", depth + 1, out);
     }
-    for (const file of n.listing.files) {
+    // folders keep the backend's a-z, like explorer's side pane; files follow the app's order
+    for (const file of sortFiles(n.listing.files, settings.general.sortBy)) {
       out.push({
         path: file.path,
         name: file.name,

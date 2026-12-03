@@ -77,6 +77,35 @@ describe("useFileTree", () => {
     expect(tree.rows.value).toHaveLength(1);
   });
 
+  it("files follow the sort order, folders stay a-z", async () => {
+    // the backend lists folders a-z and files newest first
+    const mixed: DirListing = {
+      folders: [
+        { path: "C:\\alpha", name: "alpha" },
+        { path: "C:\\Beta", name: "Beta" },
+      ],
+      files: [
+        { path: "C:\\b.jpg", kind: "image", name: "b.jpg", mtime: 2, size: 0 },
+        { path: "C:\\a.jpg", kind: "image", name: "a.jpg", mtime: 1, size: 0 },
+      ],
+    };
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) =>
+      cmd === "list_drives"
+        ? Promise.resolve(drives)
+        : args?.path === "C:\\"
+          ? Promise.resolve(mixed)
+          : Promise.resolve({ folders: [], files: [] }),
+    );
+    const tree = useFileTree(() => {});
+    await tree.init();
+    await tree.toggle("C:\\");
+    const names = () => tree.rows.value.slice(1).map((r) => r.name);
+    expect(settings.general.sortBy).toBe("az");
+    expect(names()).toEqual(["alpha", "Beta", "a.jpg", "b.jpg"]);
+    settings.general.sortBy = "recent";
+    expect(names()).toEqual(["alpha", "Beta", "b.jpg", "a.jpg"]);
+  });
+
   it("file rows open the file and reflect selection", async () => {
     const opened: string[] = [];
     const tree = useFileTree((p) => opened.push(p));
