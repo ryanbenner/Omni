@@ -1,0 +1,298 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
+import { ref } from "vue";
+
+const invokeMock = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ message: vi.fn() }));
+const requestThumbMock = vi.fn();
+const cancelAllMock = vi.fn();
+vi.mock("../../composables/thumbnails", () => ({
+  requestThumb: (...args: unknown[]) => requestThumbMock(...args),
+  cancelAll: () => cancelAllMock(),
+}));
+
+import { settings } from "../../composables/settings";
+import { TREE_KEY, type FileTree } from "../../composables/treeContext";
+import type { DirListing, DriveInfo, MediaItem } from "../../types";
+import type { Location } from "../../composables/history";
+import BrowseView from "../BrowseView.vue";
+
+const DIR = "C:\\Videos\\Rocket League";
+
+function file(name: string, kind: MediaItem["kind"] = "video"): MediaItem {
+  return { path: `${DIR}\\${name}`, name, kind, mtime: 1, size: 10 };
+}
+
+const FILES = [
+  file("Rocket League 2026.10.04 - 21.22.07.DVR.mp4"),
+  file("shot.png", "image"),
+  file("notes.pdf", "pdf"),
+];
+const FIXTURE: DirListing = {
+  folders: [
+    { path: `${DIR}\\Goals`, name: "Goals" },
+    { path: `${DIR}\\Saves`, name: "Saves" },
+  ],
+  files: FILES,
+};
+
+// jsdom has no IntersectionObserver: this one reports every observed tile as
+// in view unless a test narrows `inView`
+let inView: (path: string) => boolean = () => true;
+class FakeObserver {
+  constructor(private cb: IntersectionObserverCallback) {}
+  observe(el: Element) {
+    const visible = inView((el as HTMLElement).dataset.path ?? "");
+    queueMicrotask(() =>
+      this.cb([{ target: el, isIntersecting: visible } as unknown as IntersectionObserverEntry], this as never),
+    );
+  }
+  unobserve() {}
+  disconnect() {}
+}
+
+function fakeTree(listing: DirListing | null) {
+  return {
+    listing: () => listing,
+    isMissing: () => listing === null,
+    roots: ref<DriveInfo[]>([]),
+    isPinned: () => false,
+    addPin: vi.fn(),
+    removePin: vi.fn(),
+    refresh: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+type Props = {
+  location: Location;
+  drives: DriveInfo[];
+  highlight: string | null;
+  notice: string | null;
+  resumeName: string | null;
+};
+
+async function open(listing: DirListing | null, p: Partial<Props> = {}) {
+  const tree = fakeTree(listing);
+  const w = mount(BrowseView, {
+    props: {
+      location: { kind: "folder", path: DIR },
+      drives: [],
+      highlight: null,
+      notice: null,
+      resumeName: null,
+      ...p,
+    },
+    global: { provide: { [TREE_KEY as symbol]: tree as unknown as FileTree } },
+    attachTo: document.body,
+  });
+  await flushPromises();
+  return { w, tree };
+}
+
+enableAutoUnmount(afterEach);
+
+const tiles = (w: Awaited<ReturnType<typeof open>>["w"]) => w.findAll(".tile");
+
+describe("BrowseView", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue([]);
+    requestThumbMock.mockReset();
+    requestThumbMock.mockResolvedValue(null);
+    cancelAllMock.mockReset();
+    inView = () => true;
+    settings.general.confirmDelete = true;
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    Element.prototype.scrollIntoView = vi.fn();
+    document.body.innerHTML = "";
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows folders first then files with counts in the header", async () => {
+    const { w } = await open(FIXTURE);
+    expect(w.find(".browse-head").text()).toContain("Rocket League");
+    expect(w.find(".browse-head").text()).toContain("2 folders · 3 files");
+    expect(tiles(w).map((t) => t.attributes("data-path"))).toEqual([
+      `${DIR}\\Goals`,
+      `${DIR}\\Saves`,
+      ...FILES.map((f) => f.path),
+    ]);
+  });
+
+  it("uses singular counts and leaves out an empty side", async () => {
+    const { w } = await open({ folders: [{ path: `${DIR}\\Goals`, name: "Goals" }], files: [] });
+    const head = w.find(".browse-head").text();
+    expect(head).toContain("1 folder");
+    expect(head).not.toContain("folders");
+    expect(head).not.toContain("·");
+  });
+
+  it("clicking a folder tile emits openFolder and a file tile emits openFile", async () => {
+    const { w } = await open(FIXTURE);
+    await tiles(w)[0].trigger("click");
+    await tiles(w)[2].trigger("click");
+    expect(w.emitted("openFolder")).toEqual([[`${DIR}\\Goals`]]);
+    expect(w.emitted("openFile")).toEqual([[FILES[0].path]]);
+  });
+
+  it("drives location shows a tile per drive and the This PC header", async () => {
+    const drives = [
+      { path: "C:\\", name: "C:" },
+      { path: "D:\\", name: "D:" },
+    ];
+    const { w } = await open(null, { location: { kind: "drives" }, drives });
+    expect(w.find(".browse-head").text()).toContain("This PC");
+    expect(tiles(w).map((t) => t.text())).toEqual(["C:", "D:"]);
+    await tiles(w)[1].trigger("click");
+    expect(w.emitted("openFolder")).toEqual([["D:\\"]]);
+  });
+
+  it("outlines and scrolls to the highlighted tile", async () => {
+    const { w } = await open(FIXTURE, { highlight: FILES[1].path });
+    const t = w.find(`[data-path="${FILES[1].path.replace(/\\/g, "\\\\")}"]`);
+    expect(t.classes()).toContain("highlight");
+    expect(tiles(w).filter((x) => x.classes().includes("highlight"))).toHaveLength(1);
+    expect(t.element.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("arrow keys move focus and Enter opens", async () => {
+    const { w } = await open({ folders: [], files: FILES });
+    (tiles(w)[0].element as HTMLElement).focus();
+    await tiles(w)[0].trigger("keydown", { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tiles(w)[1].element);
+    await tiles(w)[1].trigger("keydown", { key: "Enter" });
+    expect(w.emitted("openFile")).toEqual([[FILES[1].path]]);
+  });
+
+  it("Home and End jump to the first and last tile", async () => {
+    const { w } = await open(FIXTURE);
+    (tiles(w)[0].element as HTMLElement).focus();
+    await tiles(w)[0].trigger("keydown", { key: "End" });
+    expect(document.activeElement).toBe(tiles(w)[4].element);
+    await tiles(w)[4].trigger("keydown", { key: "Home" });
+    expect(document.activeElement).toBe(tiles(w)[0].element);
+  });
+
+  it("a missing folder shows the notice and no tiles", async () => {
+    const { w } = await open(null, { notice: "Folder not found" });
+    expect(w.text()).toContain("Folder not found");
+    expect(tiles(w)).toHaveLength(0);
+  });
+
+  it("video tiles show the duration badge", async () => {
+    requestThumbMock.mockResolvedValue({ src: "x", duration: 62.5 });
+    const { w } = await open({ folders: [], files: [FILES[0], FILES[1]] });
+    const [video, image] = tiles(w);
+    expect(video.find(".duration").text()).toBe("1:02");
+    expect(video.find("img").attributes("src")).toBe("x");
+    // stills get a tiny duration back from ffmpeg too; it is not shown
+    expect(image.find(".duration").exists()).toBe(false);
+  });
+
+  it("file tiles drop the folder name and dim the extension", async () => {
+    const { w } = await open({ folders: [], files: [FILES[0]] });
+    const label = tiles(w)[0].find(".tile-label");
+    expect(label.text()).toBe("2026.10.04 - 21.22.07.DVR.mp4");
+    expect(label.find(".ext").text()).toBe(".DVR.mp4");
+  });
+
+  it("requests thumbnails only for tiles in view", async () => {
+    inView = (path) => path === FILES[1].path;
+    await open({ folders: [], files: FILES });
+    expect(requestThumbMock).toHaveBeenCalledTimes(1);
+    expect(requestThumbMock).toHaveBeenCalledWith(FILES[1]);
+  });
+
+  it("fetches folder summaries once and shows the count and cover", async () => {
+    const cover = file("Goals\\a.mp4");
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "folder_summaries"
+        ? Promise.resolve([{ path: `${DIR}\\Goals`, count: 31, cover }])
+        : Promise.resolve(undefined),
+    );
+    requestThumbMock.mockImplementation((item: MediaItem) =>
+      Promise.resolve(item === cover ? { src: "cover.jpg", duration: 30 } : null),
+    );
+    const { w } = await open(FIXTURE);
+    const calls = invokeMock.mock.calls.filter((c) => c[0] === "folder_summaries");
+    expect(calls).toEqual([
+      ["folder_summaries", { paths: [`${DIR}\\Goals`, `${DIR}\\Saves`], showHidden: false }],
+    ]);
+    const [goals, saves] = tiles(w);
+    expect(goals.find(".count").text()).toBe("31");
+    expect(goals.find("img").attributes("src")).toBe("cover.jpg");
+    expect(goals.find(".duration").exists()).toBe(false);
+    // no summary: a plain folder tile with no count
+    expect(saves.find(".count").exists()).toBe(false);
+    expect(saves.find(".ph-folder").exists()).toBe(true);
+  });
+
+  it("refetches folder summaries when the window regains focus", async () => {
+    await open(FIXTURE);
+    window.dispatchEvent(new Event("focus"));
+    await flushPromises();
+    expect(invokeMock.mock.calls.filter((c) => c[0] === "folder_summaries")).toHaveLength(2);
+  });
+
+  it("cancels queued thumbnails on location change and unmount", async () => {
+    const { w } = await open(FIXTURE);
+    cancelAllMock.mockClear();
+    await w.setProps({ location: { kind: "folder", path: "C:\\Other" } });
+    expect(cancelAllMock).toHaveBeenCalledTimes(1);
+    w.unmount();
+    expect(cancelAllMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the resume button when a resume name is given", async () => {
+    const { w } = await open(FIXTURE, { resumeName: "wall.collage" });
+    const btn = w.find(".browse-head .resume-btn");
+    expect(btn.text()).toBe("Resume wall.collage");
+    await btn.trigger("click");
+    expect(w.emitted("resume")).toEqual([[]]);
+  });
+
+  it("deleting from the menu refreshes the folder and emits fileDeleted", async () => {
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "folder_summaries" ? Promise.resolve([]) : Promise.resolve(undefined),
+    );
+    const { w, tree } = await open(FIXTURE);
+    await tiles(w)[2].trigger("contextmenu", { clientX: 5, clientY: 6 });
+    settings.general.confirmDelete = false;
+    const del = w.findAll(".menu-item").find((m) => m.text() === "Delete")!;
+    await del.trigger("click");
+    await flushPromises();
+    expect(invokeMock).toHaveBeenCalledWith("delete_file", { path: FILES[0].path });
+    expect(tree.refresh).toHaveBeenCalledWith(DIR);
+    expect(w.emitted("fileDeleted")).toEqual([[FILES[0].path]]);
+  });
+
+  it("rename from the menu edits the label inline and emits fileRenamed", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "rename_file") return Promise.resolve(`${DIR}\\new.png`);
+      return Promise.resolve([]);
+    });
+    const { w, tree } = await open(FIXTURE);
+    await tiles(w)[3].trigger("contextmenu", { clientX: 5, clientY: 6 });
+    await w.findAll(".menu-item").find((m) => m.text() === "Rename")!.trigger("click");
+    await flushPromises();
+    const input = tiles(w)[3].find("input");
+    expect(document.activeElement).toBe(input.element);
+    await input.setValue("new.png");
+    await input.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(invokeMock).toHaveBeenCalledWith("rename_file", { path: FILES[1].path, newName: "new.png" });
+    expect(tree.refresh).toHaveBeenCalledWith(DIR);
+    expect(w.emitted("fileRenamed")).toEqual([[FILES[1].path, `${DIR}\\new.png`, "new.png"]]);
+    expect(w.emitted("openFile")).toBeUndefined();
+  });
+
+  it("pinning a folder from the menu adds the pin", async () => {
+    const { w, tree } = await open(FIXTURE);
+    await tiles(w)[1].trigger("contextmenu", { clientX: 5, clientY: 6 });
+    await w.findAll(".menu-item").find((m) => m.text() === "Pin folder")!.trigger("click");
+    expect(tree.addPin).toHaveBeenCalledWith(`${DIR}\\Saves`, "Saves");
+  });
+});

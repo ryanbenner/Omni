@@ -45,3 +45,21 @@ export function joinPath(dir: string, name: string): string {
   const sep = sepOf(dir);
   return dir.endsWith(sep) ? dir + name : dir + sep + name;
 }
+
+// a grid tile's name: inside a game's folder every nvidia clip repeats the
+// game, so a leading folder name is dropped; nvidia's ".DVR.mp4" counts as
+// one extension
+export function tileLabel(name: string, folderName: string): { stem: string; ext: string } {
+  let dot = name.lastIndexOf(".");
+  if (dot <= 0) dot = name.length;
+  else {
+    const prev = name.lastIndexOf(".", dot - 1);
+    if (prev > 0 && name.slice(prev + 1, dot) === "DVR") dot = prev;
+  }
+  let stem = name.slice(0, dot);
+  const prefix = folderName + " ";
+  if (folderName && stem.length > prefix.length && stem.toLowerCase().startsWith(prefix.toLowerCase())) {
+    stem = stem.slice(prefix.length);
+  }
+  return { stem, ext: name.slice(dot) };
+}
