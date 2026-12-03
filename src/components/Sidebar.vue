@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { useFileTree, type TreeRow } from "../composables/useFileTree";
+import { TREE_KEY } from "../composables/treeContext";
 import { settings } from "../composables/settings";
 import { onEscape } from "../composables/dialogStack";
 import { parentDir } from "../composables/pathUtils";
@@ -24,10 +25,15 @@ const emit = defineEmits<{
   folderRevealed: [];
 }>();
 
-const tree = useFileTree((p) => emit("openFile", p));
-tree.init().then(() => {
-  if (props.currentPath) tree.reveal(props.currentPath);
-});
+// App provides the tree so the grid and this panel share it; standalone
+// (tests, no provider) the sidebar builds and initialises its own
+const provided = inject(TREE_KEY, null);
+const tree = provided ?? useFileTree((p) => emit("openFile", p));
+if (!provided) {
+  tree.init().then(() => {
+    if (props.currentPath) tree.reveal(props.currentPath);
+  });
+}
 
 const root = ref<HTMLElement | null>(null);
 
