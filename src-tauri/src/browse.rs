@@ -199,6 +199,21 @@ pub fn delete_file(path: String) -> Result<(), String> {
     trash::delete(&path).map_err(|e| e.to_string())
 }
 
+// nothing at all inside, hidden files and subfolders included
+#[tauri::command]
+pub fn is_dir_empty(path: String) -> bool {
+    std::fs::read_dir(&path).is_ok_and(|mut d| d.next().is_none())
+}
+
+#[tauri::command]
+pub fn delete_empty_folder(path: String) -> Result<(), String> {
+    // the menu only offers empty folders, but its check can be stale by now
+    if !is_dir_empty(path.clone()) {
+        return Err("This folder isn't empty.".into());
+    }
+    trash::delete(&path).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn rename_file(path: String, new_name: String) -> Result<String, String> {
     if new_name.is_empty() || new_name.contains('/') || new_name.contains('\\') {
@@ -218,6 +233,32 @@ pub fn rename_file(path: String, new_name: String) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::fs::{create_dir, File};
+
+    #[test]
+    fn a_folder_is_empty_only_with_nothing_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        create_dir(dir.path().join("empty")).unwrap();
+        create_dir(dir.path().join("has_file")).unwrap();
+        File::create(dir.path().join("has_file").join(".hidden")).unwrap();
+        create_dir(dir.path().join("has_folder")).unwrap();
+        create_dir(dir.path().join("has_folder").join("sub")).unwrap();
+        assert!(is_dir_empty(p("empty")));
+        assert!(!is_dir_empty(p("has_file")));
+        assert!(!is_dir_empty(p("has_folder")));
+        assert!(!is_dir_empty(p("missing")));
+    }
+
+    #[test]
+    fn deleting_a_folder_with_anything_in_it_is_refused_and_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("clips");
+        create_dir(&folder).unwrap();
+        File::create(folder.join("desktop.ini")).unwrap();
+        let err = delete_empty_folder(folder.to_string_lossy().into_owned()).unwrap_err();
+        assert_eq!(err, "This folder isn't empty.");
+        assert!(folder.join("desktop.ini").exists());
+    }
 
     #[test]
     fn rename_moves_within_the_directory() {

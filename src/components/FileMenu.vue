@@ -3,7 +3,8 @@ import { onMounted, onUnmounted, ref, watch } from "vue";
 import { settings } from "../composables/settings";
 import { onEscape } from "../composables/dialogStack";
 import { extOf } from "../composables/useImageSave";
-import { copyFile, copyPath, deletePath } from "../composables/fileActions";
+import { invoke } from "@tauri-apps/api/core";
+import { copyFile, copyPath, deleteEmptyFolder, deletePath } from "../composables/fileActions";
 
 const props = defineProps<{
   x: number;
@@ -32,6 +33,13 @@ function canCollage(name: string): boolean {
 const confirming = ref(false);
 // stays mounted until the delete settles: an unmounted component cannot emit
 const deleting = ref(false);
+// only empty folders can be deleted for now; greyed out until the check says so
+const folderEmpty = ref(false);
+if (props.kind === "folder") {
+  invoke<boolean>("is_dir_empty", { path: props.path })
+    .then((v) => (folderEmpty.value = v))
+    .catch(() => {});
+}
 
 // window-level listener so clicking anywhere (stage included) dismisses
 // ignored mid-delete: closing would unmount us before deleted is emitted
@@ -90,7 +98,8 @@ function onRename() {
 async function remove() {
   const path = props.path;
   deleting.value = true;
-  if (await deletePath(path)) emit("deleted", path);
+  const done = props.kind === "folder" ? await deleteEmptyFolder(path) : await deletePath(path);
+  if (done) emit("deleted", path);
   emit("close");
 }
 
@@ -116,6 +125,15 @@ function onDelete() {
       <button class="menu-item" @click="onCopyPath">
         <i class="ph ph-path" />
         Copy path
+      </button>
+      <button
+        class="menu-item"
+        :disabled="!folderEmpty"
+        :title="folderEmpty ? undefined : 'Only empty folders can be deleted'"
+        @click="onDelete"
+      >
+        <i class="ph ph-trash" />
+        Delete
       </button>
     </template>
     <template v-else>
@@ -188,7 +206,11 @@ function onDelete() {
   font-size: 13px;
   color: var(--color-neutral-400);
 }
-.menu-item:hover {
+.menu-item:not(:disabled):hover {
   background: var(--color-accent-900);
+}
+.menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 </style>

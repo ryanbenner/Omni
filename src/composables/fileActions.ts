@@ -18,8 +18,17 @@ export async function copyPath(path: string): Promise<void> {
 }
 
 export async function deletePath(path: string): Promise<boolean> {
+  return trashWith("delete_file", path);
+}
+
+// refused by the backend unless the folder holds nothing at all
+export async function deleteEmptyFolder(path: string): Promise<boolean> {
+  return trashWith("delete_empty_folder", path);
+}
+
+async function trashWith(cmd: string, path: string): Promise<boolean> {
   try {
-    await invoke("delete_file", { path });
+    await invoke(cmd, { path });
     return true;
   } catch (e) {
     await message(String(e), { title: "Delete failed", kind: "error" });

@@ -1047,6 +1047,28 @@ describe("App navigation", () => {
     );
   }
 
+  it("deleting the folder on screen steps up to its parent", async () => {
+    const w = await mountApp();
+    await openFolder(w, "/p/old");
+    w.findComponent(Sidebar).vm.$emit("fileDeleted", "/p/old");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    // deleting some other folder leaves the view alone
+    w.findComponent(Sidebar).vm.$emit("fileDeleted", "/p/other");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    w.unmount();
+  });
+
+  it("deleting a pinned folder drops its pin", async () => {
+    localStorage.setItem("mv-pins", JSON.stringify([{ path: "/p/old", name: "old", count: 0 }]));
+    const w = await mountApp();
+    browse(w).vm.$emit("fileDeleted", "/p/old");
+    await flushPromises();
+    expect(JSON.parse(localStorage.getItem("mv-pins")!)).toEqual([]);
+    w.unmount();
+  });
+
   it("a file handed over by a second instance can be backed out of to its folder", async () => {
     const w = await mountApp();
     await openFolder(w, "/a");

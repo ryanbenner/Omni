@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({ message: vi.fn() }));
 import { settings, loadSettings } from "../../composables/settings";
 import FileMenu from "../FileMenu.vue";
 
-type Props = { name: string; kind: "file" | "folder"; pinned: boolean };
+type Props = { path: string; name: string; kind: "file" | "folder"; pinned: boolean };
 
 function open(p: Partial<Props> = {}) {
   return mount(FileMenu, {
@@ -37,6 +37,49 @@ describe("FileMenu", () => {
   it("folder menu shows pin or unpin from the pinned prop", () => {
     expect(labels(open({ kind: "folder", pinned: false }))).toContain("Pin folder");
     expect(labels(open({ kind: "folder", pinned: true }))).toContain("Unpin folder");
+  });
+
+  it("folder delete is greyed out unless the folder is empty", async () => {
+    invokeMock.mockImplementation((cmd: string) => Promise.resolve(cmd === "is_dir_empty" ? false : undefined));
+    const full = open({ kind: "folder", name: "Clips", path: "C:\\dir\\Clips" });
+    await flushPromises();
+    expect(invokeMock).toHaveBeenCalledWith("is_dir_empty", { path: "C:\\dir\\Clips" });
+    expect(item(full, "Delete").attributes("disabled")).toBeDefined();
+    expect(item(full, "Delete").attributes("title")).toBe("Only empty folders can be deleted");
+    invokeMock.mockImplementation((cmd: string) => Promise.resolve(cmd === "is_dir_empty" ? true : undefined));
+    const empty = open({ kind: "folder", name: "Old", path: "C:\\dir\\Old" });
+    await flushPromises();
+    expect(item(empty, "Delete").attributes("disabled")).toBeUndefined();
+  });
+
+  it("deleting an empty folder asks first, then moves it to the recycle bin", async () => {
+    invokeMock.mockImplementation((cmd: string) => Promise.resolve(cmd === "is_dir_empty" ? true : undefined));
+    const w = open({ kind: "folder", name: "Old", path: "C:\\dir\\Old" });
+    await flushPromises();
+    await item(w, "Delete").trigger("click");
+    expect(w.find(".confirm-pop").text()).toContain("Are you sure?");
+    await w.find(".confirm-pop .btn-yes").trigger("click");
+    await flushPromises();
+    expect(invokeMock).toHaveBeenCalledWith("delete_empty_folder", { path: "C:\\dir\\Old" });
+    expect(invokeMock).not.toHaveBeenCalledWith("delete_file", expect.anything());
+    expect(w.emitted("deleted")).toEqual([["C:\\dir\\Old"]]);
+  });
+
+  it("a folder delete the backend refuses emits nothing", async () => {
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "is_dir_empty"
+        ? Promise.resolve(true)
+        : cmd === "delete_empty_folder"
+          ? Promise.reject("This folder isn't empty.")
+          : Promise.resolve(undefined),
+    );
+    settings.general.confirmDelete = false;
+    const w = open({ kind: "folder", name: "Old", path: "C:\\dir\\Old" });
+    await flushPromises();
+    await item(w, "Delete").trigger("click");
+    await flushPromises();
+    expect(w.emitted("deleted")).toBeUndefined();
+    expect(w.emitted("close")).toBeTruthy();
   });
 
   it("delete asks first when confirmDelete is on and emits deleted after yes", async () => {

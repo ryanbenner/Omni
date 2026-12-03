@@ -517,6 +517,18 @@ onUnmounted(() => {
   window.removeEventListener("mouseup", onMouseUp);
 });
 
+// a deleted folder can't be shown or opened: the view steps up to its parent
+// in place of it, and a pin to it goes
+async function onPathDeleted(path: string) {
+  list.removeItem(path);
+  if (tree.isPinned(path)) tree.removePin(path);
+  const from = nav.current.value;
+  if (from?.kind !== "folder" || from.path !== path) return;
+  beginMove();
+  nav.replace({ kind: "folder", path: parentDir(path) });
+  await show(from);
+}
+
 function onClipSaved(path: string) {
   list.openFile(path);
   tree.refresh(parentDir(path));
@@ -565,7 +577,7 @@ defineExpose({ openFile, enterCollage });
         @open-folder="goFolder"
         @open-file="openFile"
         @add-to-collage="onAddToCollage"
-        @file-deleted="list.removeItem"
+        @file-deleted="onPathDeleted"
         @file-renamed="list.renameItem"
       />
       <div class="stage" :inert="settingsOpen || undefined">
@@ -605,7 +617,7 @@ defineExpose({ openFile, enterCollage });
           @open-folder="goFolder"
           @open-file="openFile"
           @resume="openCollage(resumePath!)"
-          @file-deleted="list.removeItem"
+          @file-deleted="onPathDeleted"
           @file-renamed="list.renameItem"
           @add-to-collage="onAddToCollage"
         >
