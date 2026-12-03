@@ -1,33 +1,40 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { useFileTree, type TreeRow } from "../composables/useFileTree";
+import { TREE_KEY } from "../composables/treeContext";
 import { settings } from "../composables/settings";
-import { onEscape } from "../composables/dialogStack";
 import { parentDir } from "../composables/pathUtils";
-import { extOf } from "../composables/useImageSave";
+import { renamePath } from "../composables/fileActions";
+import FileMenu from "./FileMenu.vue";
 import { filePreview, videoThumbnail } from "../composables/dragPreview";
 import type { MediaKind, Pin } from "../types";
 
 const props = defineProps<{
   currentPath: string | null;
   currentFolder: string | null;
-  revealFolder?: string | null;
+  // false while a collage is open: folder clicks then only expand and collapse
+  browsing?: boolean;
 }>();
 const emit = defineEmits<{
   openFile: [path: string];
   fileDeleted: [path: string];
   fileRenamed: [oldPath: string, newPath: string, newName: string];
   addToCollage: [path: string];
-  folderRevealed: [];
+  openFolder: [path: string];
 }>();
 
-const tree = useFileTree((p) => emit("openFile", p));
-tree.init().then(() => {
-  if (props.currentPath) tree.reveal(props.currentPath);
-});
+// App provides the tree so the grid and this panel share it; standalone
+// (tests, no provider) the sidebar builds and initialises its own
+const provided = inject(TREE_KEY, null);
+const tree = provided ?? useFileTree((p) => emit("openFile", p));
+if (!provided) {
+  tree.init().then(() => {
+    if (props.currentPath) tree.reveal(props.currentPath);
+  });
+}
 
 const root = ref<HTMLElement | null>(null);
 
@@ -51,18 +58,18 @@ watch(
   { immediate: true },
 );
 
-// a folder to show with nothing open (reopen at launch); immediate so a
-// sidebar mounted later in the session still honors a pending folder
+// the folder the grid shows, while no file is open: centered when the tree
+// appears with it, moved the minimum afterwards, as files are. a folder the
+// breadcrumb shows is already in view (a pin click puts its row there), so
+// only a folder neither on screen nor in the breadcrumb moves the tree
 watch(
-  () => props.revealFolder,
-  async (dir) => {
+  () => (props.currentPath === null ? tree.viewDir.value : null),
+  async (dir, old) => {
+    const block = old === undefined ? "center" : "nearest";
     if (!dir) return;
-    await tree.revealDir(dir);
     await nextTick();
-    // the folder at the top, so its files read down from it
-    const i = tree.rows.value.findIndex((r) => r.path === dir);
-    if (i >= 0) root.value?.querySelectorAll(".tree-row")[i]?.scrollIntoView({ block: "start" });
-    emit("folderRevealed");
+    if (crumbChain().some((r) => r.path === dir)) return;
+    root.value?.querySelector(".tree-row.selected")?.scrollIntoView({ block });
   },
   { immediate: true },
 );
@@ -72,41 +79,26 @@ const menu = ref<{
   y: number;
   path: string;
   name: string;
-  kind: string;
+  kind: "file" | "folder";
 } | null>(null);
 
 function closeMenu() {
   menu.value = null;
 }
 
-// the wall decodes through the browser, which cannot read heic on windows
-const COLLAGE_EXTS = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
-function canCollage(name: string): boolean {
-  return COLLAGE_EXTS.includes(extOf(name));
-}
-
 function collageFromMenu() {
   const m = menu.value;
   if (!m) return;
   emit("addToCollage", m.path);
-  menu.value = null;
 }
-
-watch(menu, (m) => {
-  // window-level listener so clicking anywhere (stage included) dismisses
-  if (m) window.addEventListener("pointerdown", closeMenu);
-  else window.removeEventListener("pointerdown", closeMenu);
-});
 
 // catches what the fs watcher misses (network volumes, sleep)
 const onFocus = () => tree.resync();
 onMounted(() => window.addEventListener("focus", onFocus));
 
 onUnmounted(() => {
-  window.removeEventListener("pointerdown", closeMenu);
   window.removeEventListener("focus", onFocus);
   endPinDrag();
-  closeConfirm();
 });
 
 const ROW_H = 26;
@@ -160,17 +152,20 @@ function chainAbove(i: number, includeSelf: boolean): TreeRow[] {
   }
   return out;
 }
-function updateStack() {
+// the folders the breadcrumb shows at the tree's current scroll position,
+// read from the layout so it is right even before the scroll event lands
+function crumbChain(): TreeRow[] {
   const el = scroller();
   const first = el?.querySelector<HTMLElement>(".tree-row");
-  let next: TreeRow[] = [];
-  if (el && first) {
-    // rows are a fixed height, so the row at the top edge is arithmetic
-    const start = first.getBoundingClientRect().top - el.getBoundingClientRect().top;
-    const hidden = Math.max(0, -start);
-    const i = Math.min(Math.floor(hidden / ROW_H), tree.rows.value.length - 1);
-    next = chainAbove(i, hidden > i * ROW_H);
-  }
+  if (!el || !first) return [];
+  // rows are a fixed height, so the row at the top edge is arithmetic
+  const start = first.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  const hidden = Math.max(0, -start);
+  const i = Math.min(Math.floor(hidden / ROW_H), tree.rows.value.length - 1);
+  return chainAbove(i, hidden > i * ROW_H);
+}
+function updateStack() {
+  const next = crumbChain();
   if (next.map((r) => r.path).join("\0") !== stack.value.map((r) => r.path).join("\0")) {
     stack.value = next;
     fitCrumbs();
@@ -217,6 +212,13 @@ function scrollRowTo(path: string, y: number) {
   el.scrollBy(0, rowEl.getBoundingClientRect().top - el.getBoundingClientRect().top - y);
 }
 
+// a folder's row scrolls just out of view so it heads the breadcrumb with its
+// contents right under: a pin click, and home from the app
+async function snapToTop(dir: string) {
+  await nextTick();
+  scrollRowTo(dir, -ROW_H);
+}
+
 // closing a folder from the stack leaves it as the first row under the rest
 async function stackClick(row: TreeRow) {
   await tree.toggle(row.path);
@@ -237,10 +239,16 @@ async function rowClick(row: TreeRow) {
     emit("openFile", row.path);
     return;
   }
+  // while browsing a row goes to its folder; the folder already on screen has
+  // nowhere to go, so its row opens and closes it instead
+  if (props.browsing && row.path !== tree.viewDir.value) {
+    emit("openFolder", row.path);
+    return;
+  }
   await tree.toggle(row.path);
 }
 
-function onRowContext(e: MouseEvent, row: { kind: string; path: string; name: string }) {
+function onRowContext(e: MouseEvent, row: { kind: "drive" | "folder" | "file"; path: string; name: string }) {
   if (row.kind === "drive") return;
   e.preventDefault();
   menu.value = { x: e.clientX, y: e.clientY, path: row.path, name: row.name, kind: row.kind };
@@ -355,11 +363,10 @@ async function pinClick(pin: Pin) {
     dragMoved = false;
     return;
   }
-  if (!(await tree.pinClick(pin))) return;
-  await nextTick();
-  // the pin's row scrolls just out of view so it heads the breadcrumb with
-  // its contents right under
-  scrollRowTo(pin.path, -ROW_H);
+  const opened = await tree.pinClick(pin);
+  if (props.browsing) emit("openFolder", pin.path);
+  if (!opened) return;
+  await snapToTop(pin.path);
   if (settings.general.openPinFirst) {
     const first = firstFileIn(pin.path);
     if (first) emit("openFile", first);
@@ -460,7 +467,6 @@ const renaming = ref<{ path: string; name: string; draft: string } | null>(null)
 
 function startRename() {
   const m = menu.value;
-  menu.value = null;
   if (!m) return;
   renaming.value = { path: m.path, name: m.name, draft: m.name };
   nextTick(() => {
@@ -482,13 +488,10 @@ async function commitRename() {
   if (!r) return;
   const newName = r.draft.trim();
   if (!newName || newName === r.name) return;
-  try {
-    const newPath = await invoke<string>("rename_file", { path: r.path, newName });
-    await tree.refresh(parentDir(r.path));
-    emit("fileRenamed", r.path, newPath, newName);
-  } catch (e) {
-    await message(String(e), { title: "Rename failed", kind: "error" });
-  }
+  const newPath = await renamePath(r.path, newName);
+  if (newPath === null) return;
+  await tree.refresh(parentDir(r.path));
+  emit("fileRenamed", r.path, newPath, newName);
 }
 
 // the app calls this after deleting the open file from the player controls
@@ -499,68 +502,11 @@ function refreshDir(dirPath: string) {
 function reloadOpen() {
   tree.resync();
 }
-defineExpose({ refreshDir, reloadOpen });
+defineExpose({ refreshDir, reloadOpen, snapToTop });
 
-async function copyToClipboard() {
-  const m = menu.value;
-  menu.value = null;
-  if (!m) return;
-  try {
-    await invoke("copy_file_to_clipboard", { path: m.path });
-  } catch (e) {
-    await message(String(e), { title: "Copy failed", kind: "error" });
-  }
-}
-
-async function copyPath() {
-  const m = menu.value;
-  menu.value = null;
-  if (!m) return;
-  try {
-    await navigator.clipboard.writeText(m.path);
-  } catch (e) {
-    await message(String(e), { title: "Copy failed", kind: "error" });
-  }
-}
-
-// delete asks in a pill where the menu was; a press anywhere else or escape
-// closes it with nothing done
-const confirm = ref<{ path: string; left: number; top: number } | null>(null);
-let offConfirmEscape: (() => void) | null = null;
-function closeConfirm() {
-  confirm.value = null;
-  window.removeEventListener("pointerdown", closeConfirm);
-  offConfirmEscape?.();
-  offConfirmEscape = null;
-}
-
-function deleteFromMenu() {
-  const m = menu.value;
-  menu.value = null;
-  if (!m) return;
-  if (!settings.general.confirmDelete) {
-    deleteFile(m.path);
-    return;
-  }
-  confirm.value = { path: m.path, left: m.x, top: m.y };
-  window.addEventListener("pointerdown", closeConfirm);
-  offConfirmEscape = onEscape(closeConfirm);
-}
-
-function confirmDelete() {
-  const path = confirm.value?.path;
-  closeConfirm();
-  if (path) deleteFile(path);
-}
-
-async function deleteFile(path: string) {
-  try {
-    await invoke("delete_file", { path });
-    await tree.refresh(parentDir(path));
-    emit("fileDeleted", path);
-  } catch (e) {
-    await message(String(e), { title: "Delete failed", kind: "error" });
-  }
+async function onDeleted(path: string) {
+  await tree.refresh(parentDir(path));
+  emit("fileDeleted", path);
 }
 </script>
 
@@ -577,7 +523,10 @@ async function deleteFile(path: string) {
           <div v-if="drag?.active && drag.to === i && isMove(drag)" class="drop-bar" />
           <div
             class="pin-row"
-            :class="{ dragging: drag?.active && drag.from === i }"
+            :class="{
+              dragging: drag?.active && drag.from === i,
+              active: tree.viewDir.value === p.path || (currentPath !== null && parentDir(currentPath) === p.path),
+            }"
             @pointerdown="onPinDown($event, i)"
             @click="pinClick(p)"
             @contextmenu="onPinContext($event, p)"
@@ -626,7 +575,11 @@ async function deleteFile(path: string) {
       >
         <span v-for="g in row.guides" :key="g" class="guide" />
         <template v-if="row.kind !== 'file'">
-          <i class="ph caret" :class="row.open ? 'ph-caret-down' : 'ph-caret-right'" />
+          <i
+            class="ph caret"
+            :class="row.open ? 'ph-caret-down' : 'ph-caret-right'"
+            @click.stop="tree.toggle(row.path)"
+          />
           <i
             class="ph folder-icon"
             :class="
@@ -685,55 +638,20 @@ async function deleteFile(path: string) {
       <span class="footer-path">{{ currentFolder ?? "No file open" }}</span>
     </div>
 
-    <div
+    <FileMenu
       v-if="menu"
-      class="context-menu"
-      :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
-      @pointerdown.stop
-    >
-      <template v-if="menu.kind === 'folder'">
-        <button class="menu-item" @click="togglePinFromMenu">
-          <i class="ph ph-push-pin" />
-          {{ tree.isPinned(menu.path) ? "Unpin folder" : "Pin folder" }}
-        </button>
-        <button class="menu-item" @click="copyPath">
-          <i class="ph ph-path" />
-          Copy path
-        </button>
-      </template>
-      <template v-else>
-        <button v-if="canCollage(menu.name)" class="menu-item" @click="collageFromMenu">
-          <i class="ph ph-images" />
-          Collage
-        </button>
-        <button class="menu-item" @click="copyToClipboard">
-          <i class="ph ph-copy" />
-          Copy to clipboard
-        </button>
-        <button class="menu-item" @click="copyPath">
-          <i class="ph ph-path" />
-          Copy path
-        </button>
-        <button class="menu-item" @click="startRename">
-          <i class="ph ph-pencil-simple" />
-          Rename
-        </button>
-        <button class="menu-item" @click="deleteFromMenu">
-          <i class="ph ph-trash" />
-          Delete
-        </button>
-      </template>
-    </div>
-    <div
-      v-if="confirm"
-      class="confirm-pop tree-confirm"
-      :style="{ left: confirm.left + 'px', top: confirm.top + 'px' }"
-      @pointerdown.stop
-    >
-      <span class="confirm-text">Are you sure?</span>
-      <button class="btn-yes" @click="confirmDelete">Yes</button>
-      <button class="btn-no" @click="closeConfirm">No</button>
-    </div>
+      :x="menu.x"
+      :y="menu.y"
+      :path="menu.path"
+      :name="menu.name"
+      :kind="menu.kind"
+      :pinned="tree.isPinned(menu.path)"
+      @close="closeMenu"
+      @rename="startRename"
+      @deleted="onDeleted"
+      @toggle-pin="togglePinFromMenu"
+      @collage="collageFromMenu"
+    />
     <div
       v-if="drag?.active"
       class="drag-ghost"
@@ -869,6 +787,10 @@ async function deleteFile(path: string) {
 .pin-row:hover {
   background: var(--color-neutral-900);
 }
+.pin-row.active {
+  background: var(--color-accent-900);
+  color: var(--color-accent-100);
+}
 .pin-row.dragging {
   opacity: 0.4;
 }
@@ -1002,42 +924,6 @@ async function deleteFile(path: string) {
   white-space: nowrap;
   direction: rtl;
   text-align: left;
-}
-.tree-confirm {
-  position: fixed;
-  /* the shared pill sits above its trash button by bottom; this one is placed by top */
-  bottom: auto;
-  z-index: 20;
-}
-.context-menu {
-  position: fixed;
-  z-index: 20;
-  background: var(--color-surface);
-  border: 1px solid var(--color-neutral-800);
-  border-radius: 4px;
-  padding: 2px;
-  box-shadow: 0 4px 12px #0008;
-}
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  background: none;
-  border: none;
-  color: var(--color-text);
-  padding: 0.35rem 1rem 0.35rem 0.7rem;
-  text-align: left;
-  cursor: pointer;
-  border-radius: 3px;
-  font-size: 13px;
-}
-.menu-item i {
-  font-size: 13px;
-  color: var(--color-neutral-400);
-}
-.menu-item:hover {
-  background: var(--color-accent-900);
 }
 .rename-input {
   min-width: 0;

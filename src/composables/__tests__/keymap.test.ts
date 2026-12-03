@@ -125,4 +125,16 @@ describe("keyHint", () => {
     settings.keybinds.imageFit = null;
     expect(keyHint("imageFit")).toBe("");
   });
+
+  it("a bound back key resolves to the app back action on video and browse", () => {
+    settings.keybinds.back = "Backspace";
+    for (const kind of ["video", "browse"] as const) {
+      expect(resolveKey(k("Backspace"), kind)).toEqual({ target: "app", action: { type: "back" } });
+    }
+  });
+
+  it("prev/next file keys do nothing on the browse screen", () => {
+    expect(resolveKey(k("ArrowLeft"), "browse")).toBeNull();
+    expect(resolveKey(k("ArrowRight"), "browse")).toBeNull();
+  });
 });

@@ -4,6 +4,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { DirListing, MediaItem, ViewerAction } from "../types";
 import { clampTime, formatTime, SPEEDS } from "../composables/videoControls";
 import TrimBar from "./TrimBar.vue";
+import StageNavButton from "./StageNavButton.vue";
 import ExportPanel from "./ExportPanel.vue";
 import { useTrim } from "../composables/useTrim";
 import {
@@ -21,8 +22,8 @@ import { keyHint } from "../composables/keymap";
 import { onEscape } from "../composables/dialogStack";
 import { usePersistentVolume } from "../composables/usePersistentVolume";
 
-const props = defineProps<{ item: MediaItem; hasPrev?: boolean; hasNext?: boolean; showName?: boolean }>();
-const emit = defineEmits<{ deleteFile: []; clipSaved: [path: string]; navigate: [dir: -1 | 1] }>();
+const props = defineProps<{ item: MediaItem; hasPrev?: boolean; hasNext?: boolean }>();
+const emit = defineEmits<{ deleteFile: []; clipSaved: [path: string]; navigate: [dir: -1 | 1]; back: [] }>();
 
 function navClick(dir: -1 | 1, e: MouseEvent) {
   emit("navigate", dir);
@@ -231,7 +232,7 @@ const topGap = computed(() => {
   const rendered = Math.min(h, (w * n.h) / n.w);
   return (h - rendered) / 2;
 });
-const showName = computed(() => props.showName === true && topGap.value >= NAME_BAND_MIN);
+const showName = computed(() => topGap.value >= NAME_BAND_MIN);
 // a replace rewrites the file at the same path; the version query makes it a
 // new url so the element and webview's media cache drop the old bytes. the
 // asset protocol only reads the path, so the query never reaches the disk
@@ -730,14 +731,32 @@ const progress = computed(() =>
     @pointerleave="hideControls"
   >
     <div v-if="failed" class="video-error">
+      <!-- always shown: there are no controls here to wake it -->
+      <div class="top-left">
+        <StageNavButton
+          class="back-btn"
+          icon="ph-arrow-left"
+          title="Back to folder"
+          @click="emit('back'); ($event.currentTarget as HTMLElement).blur()"
+        />
+      </div>
       <p>Couldn't play {{ item.name }}.</p>
       <p v-if="failureHint" class="hint">{{ failureHint }}</p>
     </div>
     <div v-else ref="wrap" class="video-wrap">
-      <div v-if="showName || note" class="file-name">
-        <span v-if="showName" class="name-text">{{ item.name }}</span>
-        <span v-if="showName && note" class="name-dot">·</span>
-        <span v-if="note" class="name-note">{{ note }}</span>
+      <div class="top-left">
+        <div v-if="showName || note" class="file-name">
+          <span v-if="showName" class="name-text">{{ item.name }}</span>
+          <span v-if="showName && note" class="name-dot">·</span>
+          <span v-if="note" class="name-note">{{ note }}</span>
+        </div>
+        <StageNavButton
+          class="back-btn"
+          :class="{ hidden: !controlsVisible }"
+          icon="ph-arrow-left"
+          title="Back to folder"
+          @click="emit('back'); ($event.currentTarget as HTMLElement).blur()"
+        />
       </div>
       <video
         ref="video"
@@ -940,13 +959,23 @@ const progress = computed(() =>
   height: 100%;
   object-fit: contain;
 }
-.file-name {
+.top-left {
   position: absolute;
-  top: 8px;
-  left: 12px;
+  top: var(--stage-corner-top);
+  left: var(--stage-corner-left);
   z-index: 5;
   max-width: 60%;
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--stage-corner-gap);
+  pointer-events: none;
+}
+.file-name {
+  max-width: 100%;
+  height: var(--stage-name-line);
+  display: flex;
+  align-items: center;
   gap: 6px;
   white-space: nowrap;
   font-size: 12px;
@@ -1034,6 +1063,7 @@ const progress = computed(() =>
 }
 .video-error {
   flex: 1;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;

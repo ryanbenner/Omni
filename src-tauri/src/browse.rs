@@ -113,11 +113,14 @@ pub fn is_hidden(entry: &std::fs::DirEntry, name: &str) -> bool {
     }
 }
 
-#[tauri::command]
-pub fn read_dir_entries(path: String, show_hidden: bool) -> Result<DirListing, String> {
+// shared by the listing and the folder summaries so both agree on what shows
+fn read_visible(
+    path: &str,
+    show_hidden: bool,
+) -> std::io::Result<(Vec<FolderEntry>, Vec<crate::scan::MediaItem>)> {
     let mut folders = Vec::new();
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(&path).map_err(|e| e.to_string())?.flatten() {
+    for entry in std::fs::read_dir(path)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if is_system(&entry) || (!show_hidden && is_hidden(&entry, &name)) {
             continue;
@@ -132,9 +135,42 @@ pub fn read_dir_entries(path: String, show_hidden: bool) -> Result<DirListing, S
             files.push(item);
         }
     }
+    Ok((folders, files))
+}
+
+#[tauri::command]
+pub fn read_dir_entries(path: String, show_hidden: bool) -> Result<DirListing, String> {
+    let (mut folders, mut files) = read_visible(&path, show_hidden).map_err(|e| e.to_string())?;
     folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     crate::scan::sort_items(&mut files);
     Ok(DirListing { folders, files })
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderSummary {
+    pub path: String,
+    pub count: usize,
+    pub cover: Option<crate::scan::MediaItem>,
+}
+
+fn summarize(path: &str, show_hidden: bool) -> FolderSummary {
+    let files = read_visible(path, show_hidden).map(|(_, f)| f).unwrap_or_default();
+    let count = files.len();
+    let cover = files
+        .into_iter()
+        .filter(|f| f.kind == "video" || f.kind == "image")
+        .max_by_key(|f| f.mtime);
+    FolderSummary { path: path.to_string(), count, cover }
+}
+
+#[tauri::command]
+pub async fn folder_summaries(paths: Vec<String>, show_hidden: bool) -> Vec<FolderSummary> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.iter().map(|p| summarize(p, show_hidden)).collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -163,6 +199,21 @@ pub fn delete_file(path: String) -> Result<(), String> {
     trash::delete(&path).map_err(|e| e.to_string())
 }
 
+// nothing at all inside, hidden files and subfolders included
+#[tauri::command]
+pub fn is_dir_empty(path: String) -> bool {
+    std::fs::read_dir(&path).is_ok_and(|mut d| d.next().is_none())
+}
+
+#[tauri::command]
+pub fn delete_empty_folder(path: String) -> Result<(), String> {
+    // the menu only offers empty folders, but its check can be stale by now
+    if !is_dir_empty(path.clone()) {
+        return Err("This folder isn't empty.".into());
+    }
+    trash::delete(&path).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn rename_file(path: String, new_name: String) -> Result<String, String> {
     if new_name.is_empty() || new_name.contains('/') || new_name.contains('\\') {
@@ -182,6 +233,32 @@ pub fn rename_file(path: String, new_name: String) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::fs::{create_dir, File};
+
+    #[test]
+    fn a_folder_is_empty_only_with_nothing_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        create_dir(dir.path().join("empty")).unwrap();
+        create_dir(dir.path().join("has_file")).unwrap();
+        File::create(dir.path().join("has_file").join(".hidden")).unwrap();
+        create_dir(dir.path().join("has_folder")).unwrap();
+        create_dir(dir.path().join("has_folder").join("sub")).unwrap();
+        assert!(is_dir_empty(p("empty")));
+        assert!(!is_dir_empty(p("has_file")));
+        assert!(!is_dir_empty(p("has_folder")));
+        assert!(!is_dir_empty(p("missing")));
+    }
+
+    #[test]
+    fn deleting_a_folder_with_anything_in_it_is_refused_and_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("clips");
+        create_dir(&folder).unwrap();
+        File::create(folder.join("desktop.ini")).unwrap();
+        let err = delete_empty_folder(folder.to_string_lossy().into_owned()).unwrap_err();
+        assert_eq!(err, "This folder isn't empty.");
+        assert!(folder.join("desktop.ini").exists());
+    }
 
     #[test]
     fn rename_moves_within_the_directory() {
@@ -311,5 +388,39 @@ mod tests {
         assert!(Command::new("attrib").arg("+s").arg(&s).status().unwrap().success());
         assert_eq!(file_names(dir.path(), false), Vec::<String>::new());
         assert_eq!(file_names(dir.path(), true), vec!["h.jpg"]);
+    }
+
+    fn touch(path: std::path::PathBuf, secs: u64) {
+        let f = File::create(path).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+    }
+
+    #[test]
+    fn summary_counts_files_and_picks_newest_video_or_image() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path().join("a.mp4"), 1_000_000);
+        touch(dir.path().join("b.png"), 2_000_000);
+        touch(dir.path().join("c.pdf"), 3_000_000);
+        let s = summarize(&dir.path().to_string_lossy(), false);
+        assert_eq!(s.count, 3);
+        assert_eq!(s.cover.unwrap().name, "b.png");
+    }
+
+    #[test]
+    fn summary_of_folder_with_only_subfolders_has_no_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        create_dir(dir.path().join("sub")).unwrap();
+        let s = summarize(&dir.path().to_string_lossy(), false);
+        assert_eq!(s.count, 0);
+        assert!(s.cover.is_none());
+    }
+
+    #[test]
+    fn summary_of_missing_folder_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("nope");
+        let s = summarize(&p.to_string_lossy(), false);
+        assert_eq!(s.count, 0);
+        assert!(s.cover.is_none());
     }
 }

@@ -296,4 +296,193 @@ describe("live updates", () => {
     expect(tree.rows.value[1].open).toBe(true);
     expect(tree.rows.value.some((r) => r.selected)).toBe(false);
   });
+  describe("shared view state", () => {
+    const setup = async () => {
+      const tree = useFileTree(() => {});
+      await tree.init();
+      return tree;
+    };
+    const watchedPaths = () => watchMock.mock.calls.map((c) => c[0]);
+
+    it("setView watches the folder even when it is collapsed", async () => {
+      unwatchMock.mockReset();
+      watchMock.mockImplementation(() => Promise.resolve(unwatchMock));
+      const tree = await setup();
+      await tree.setView("C:\\Users");
+      expect(tree.viewDir.value).toBe("C:\\Users");
+      expect(tree.listing("C:\\Users")).toEqual(usersListing);
+      await tree.toggle("C:\\Users"); // open
+      await tree.toggle("C:\\Users"); // closed again
+      await Promise.resolve();
+      expect(watchedPaths()).toContain("C:\\Users");
+      expect(unwatchMock).not.toHaveBeenCalled();
+    });
+
+    it("setView on an unreadable folder gives an empty listing and marks it missing", async () => {
+      const tree = await setup();
+      await expect(tree.setView("C:\\Gone")).resolves.toBeUndefined();
+      expect(tree.listing("C:\\Gone")).toEqual({ folders: [], files: [] });
+      expect(tree.isMissing("C:\\Gone")).toBe(true);
+      await tree.setView("C:\\Users");
+      expect(tree.isMissing("C:\\Users")).toBe(false);
+    });
+
+    // C:\Back fails to read until the test brings it back
+    function flakyBack() {
+      let back = false;
+      invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+        if (cmd === "list_drives") return Promise.resolve(drives);
+        if (args?.path === "C:\\") return Promise.resolve({ folders: [{ path: "C:\\Back", name: "Back" }], files: [] });
+        if (args?.path === "C:\\Back") return back ? Promise.resolve(usersListing) : Promise.reject("gone");
+        return Promise.resolve({ folders: [], files: [] });
+      });
+      return () => (back = true);
+    }
+
+    it("setView re-reads a missing folder once it is back", async () => {
+      const restore = flakyBack();
+      const tree = await setup();
+      await tree.setView("C:\\Back");
+      expect(tree.isMissing("C:\\Back")).toBe(true);
+      restore();
+      await tree.setView("C:\\Back");
+      expect(tree.isMissing("C:\\Back")).toBe(false);
+      expect(tree.listing("C:\\Back")).toEqual(usersListing);
+    });
+
+    it("navigateTo re-reads a missing folder once it is back", async () => {
+      const restore = flakyBack();
+      const tree = await setup();
+      await tree.navigateTo("C:\\Back", null);
+      expect(tree.isMissing("C:\\Back")).toBe(true);
+      restore();
+      await tree.navigateTo("C:\\Back", "C:\\Back");
+      expect(tree.isMissing("C:\\Back")).toBe(false);
+      expect(tree.listing("C:\\Back")).toEqual(usersListing);
+    });
+
+    it("exposes the drive roots", async () => {
+      const tree = await setup();
+      expect(tree.roots.value).toEqual(drives);
+    });
+
+    it("refresh re-reads the viewed folder even when it is collapsed", async () => {
+      const tree = await setup();
+      await tree.setView("C:\\Users");
+      invokeMock.mockClear();
+      await tree.refresh("C:\\Users");
+      expect(invokeMock).toHaveBeenCalledWith("read_dir_entries", expect.objectContaining({ path: "C:\\Users" }));
+    });
+
+    it("navigateTo closes the folders the move left", async () => {
+      invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+        if (cmd === "list_drives") return Promise.resolve(drives);
+        const lists: Record<string, DirListing> = {
+          "C:\\": { folders: [{ path: "C:\\a", name: "a" }, { path: "C:\\x", name: "x" }], files: [] },
+          "C:\\a": { folders: [{ path: "C:\\a\\b", name: "b" }], files: [] },
+          "C:\\a\\b": { folders: [], files: [] },
+          "C:\\x": { folders: [], files: [] },
+        };
+        return lists[args?.path ?? ""] ? Promise.resolve(lists[args!.path!]) : Promise.reject("nope");
+      });
+      const tree = await setup();
+      await tree.navigateTo("C:\\a\\b", null);
+      await tree.navigateTo("C:\\x", "C:\\a\\b");
+      const byPath = Object.fromEntries(tree.rows.value.map((r) => [r.path, r]));
+      expect(byPath["C:\\a"].open).toBe(false);
+      expect(byPath["C:\\x"].open).toBe(true);
+      expect(tree.viewDir.value).toBe("C:\\x");
+
+      // a folder opened by hand elsewhere stays open
+      await tree.navigateTo("C:\\a", "C:\\x");
+      await tree.toggle("C:\\a\\b");
+      await tree.navigateTo("C:\\x", "C:\\a");
+      expect(tree.rows.value.find((r) => r.path === "C:\\a")?.open).toBe(false);
+    });
+
+    // C:\s reads only when the test releases it; everything else reads at once
+    function slowS() {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+        if (cmd === "list_drives") return Promise.resolve(drives);
+        if (args?.path === "C:\\") {
+          return Promise.resolve({
+            folders: ["a", "s"].map((n) => ({ path: `C:\\${n}`, name: n })),
+            files: [],
+          });
+        }
+        if (args?.path === "C:\\s") return gate.then(() => ({ folders: [], files: [] }));
+        return Promise.resolve({ folders: [], files: [] });
+      });
+      return release;
+    }
+
+    it("a newer navigateTo wins over an older one still reading", async () => {
+      const release = slowS();
+      const tree = await setup();
+      await tree.navigateTo("C:\\a", null);
+      const stale = tree.navigateTo("C:\\s", "C:\\a");
+      await tree.navigateTo("C:\\a", "C:\\s");
+      release();
+      await stale;
+      const open = (p: string) => tree.rows.value.find((r) => r.path === p)?.open;
+      expect(tree.viewDir.value).toBe("C:\\a");
+      expect(open("C:\\a")).toBe(true);
+      expect(open("C:\\s")).toBe(false);
+    });
+
+    it("setView(null) wins over an older navigateTo still reading", async () => {
+      const release = slowS();
+      const tree = await setup();
+      await tree.toggle("C:\\"); // so the s row is listed
+      const stale = tree.navigateTo("C:\\s", null);
+      await tree.setView(null);
+      release();
+      await stale;
+      expect(tree.viewDir.value).toBeNull();
+      expect(tree.rows.value.find((r) => r.path === "C:\\s")?.open).toBe(false);
+    });
+
+    it("navigateTo keeps folders opened elsewhere by hand", async () => {
+      invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+        if (cmd === "list_drives") return Promise.resolve(drives);
+        const lists: Record<string, DirListing> = {
+          "C:\\": {
+            folders: ["a", "x", "y"].map((n) => ({ path: `C:\\${n}`, name: n })),
+            files: [],
+          },
+        };
+        return Promise.resolve(lists[args?.path ?? ""] ?? { folders: [], files: [] });
+      });
+      const tree = await setup();
+      await tree.revealDir("C:\\a");
+      await tree.toggle("C:\\y");
+      await tree.navigateTo("C:\\x", "C:\\a");
+      const open = (p: string) => tree.rows.value.find((r) => r.path === p)?.open;
+      expect(open("C:\\y")).toBe(true);
+      expect(open("C:\\a")).toBe(false);
+      expect(open("C:\\x")).toBe(true);
+    });
+
+    it("the viewed folder's row is selected when no file is current", async () => {
+      const tree = await setup();
+      await tree.revealDir("C:\\Users");
+      await tree.setView("C:\\Users");
+      const sel = () => tree.rows.value.filter((r) => r.selected).map((r) => r.path);
+      expect(sel()).toEqual(["C:\\Users"]);
+      tree.setCurrent("C:\\Users\\pic.jpg");
+      expect(sel()).toEqual(["C:\\Users\\pic.jpg"]);
+    });
+
+    it("clicking the pin you are already in keeps it open", async () => {
+      const tree = await setup();
+      await tree.addPin("C:\\Users", "Users");
+      const pin = tree.pins.value[0];
+      await tree.setView(pin.path);
+      expect(await tree.pinClick(pin)).toBe(true);
+      expect(await tree.pinClick(pin)).toBe(true);
+      expect(tree.rows.value.map((r) => r.path)).toEqual(["C:\\", "C:\\Users", "C:\\Users\\pic.jpg"]);
+    });
+  });
 });

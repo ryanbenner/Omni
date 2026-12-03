@@ -119,16 +119,18 @@ describe("settings store", () => {
     set.mockRestore();
   });
 
-  it("general gains wrap, hidden, reopen and confirm fields with today's defaults", () => {
+  it("general gains wrap, hidden, launch and confirm fields with today's defaults", () => {
     loadSettings();
     expect(settings.general).toEqual({
       sidebarAtLaunch: true,
       offerResume: false,
       wrapAround: false,
       showHidden: false,
-      reopen: "off",
+      launch: "home",
+      homeFolder: null,
       confirmDelete: true,
       openPinFirst: false,
+      purpleFolders: false,
     });
   });
 
@@ -182,17 +184,47 @@ describe("settings store", () => {
     localStorage.setItem(
       KEY,
       JSON.stringify({
-        general: { wrapAround: true, showHidden: "yes", reopen: "file", confirmDelete: 0, openPinFirst: true },
+        general: { wrapAround: true, showHidden: "yes", launch: "file", confirmDelete: 0, openPinFirst: true, purpleFolders: "yes" },
       }),
     );
     loadSettings();
     expect(settings.general.openPinFirst).toBe(true);
+    expect(settings.general.purpleFolders).toBe(false);
     expect(settings.general.wrapAround).toBe(true);
     expect(settings.general.showHidden).toBe(false);
-    expect(settings.general.reopen).toBe("file");
+    expect(settings.general.launch).toBe("file");
     expect(settings.general.confirmDelete).toBe(true);
-    localStorage.setItem(KEY, JSON.stringify({ general: { reopen: "always" } }));
+    localStorage.setItem(KEY, JSON.stringify({ general: { launch: "always" } }));
     loadSettings();
-    expect(settings.general.reopen).toBe("off");
+    expect(settings.general.launch).toBe("home");
+  });
+
+  it("defaults launch to home with no home folder", () => {
+    loadSettings();
+    expect(settings.general.launch).toBe("home");
+    expect(settings.general.homeFolder).toBeNull();
+  });
+
+  it("migrates the old reopen setting", () => {
+    for (const [old, want] of [["off", "home"], ["folder", "folder"], ["file", "file"]]) {
+      localStorage.setItem(KEY, JSON.stringify({ general: { reopen: old } }));
+      loadSettings();
+      expect(settings.general.launch).toBe(want);
+    }
+  });
+
+  it("a stored launch mode wins over a stale reopen", () => {
+    localStorage.setItem(KEY, JSON.stringify({ general: { launch: "drives", reopen: "file" } }));
+    loadSettings();
+    expect(settings.general.launch).toBe("drives");
+  });
+
+  it("keeps a string home folder and rejects other types", () => {
+    localStorage.setItem(KEY, JSON.stringify({ general: { homeFolder: "D:\\Clips" } }));
+    loadSettings();
+    expect(settings.general.homeFolder).toBe("D:\\Clips");
+    localStorage.setItem(KEY, JSON.stringify({ general: { homeFolder: 42 } }));
+    loadSettings();
+    expect(settings.general.homeFolder).toBeNull();
   });
 });

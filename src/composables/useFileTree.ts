@@ -53,6 +53,8 @@ export function useFileTree(openFile: (path: string) => void) {
   const currentPath = ref<string | null>(null);
   const pins = ref<Pin[]>([]);
   const version = ref(0); // bumped on any node mutation so rows recompute
+  const viewDir = ref<string | null>(null); // the folder the grid shows
+  const missing = new Set<string>(); // folders whose last read failed
 
   function node(path: string): NodeState {
     let n = nodes.value.get(path);
@@ -72,8 +74,10 @@ export function useFileTree(openFile: (path: string) => void) {
         path,
         showHidden: settings.general.showHidden,
       });
+      missing.delete(path);
     } catch {
       n.listing = { folders: [], files: [] };
+      missing.add(path);
     }
     version.value++;
   }
@@ -123,6 +127,62 @@ export function useFileTree(openFile: (path: string) => void) {
   // the folder itself opens too: used at launch when no file is open
   async function revealDir(dir: string) {
     await expandDirs([...ancestorDirs(dir), dir]);
+  }
+
+  function listing(dir: string): DirListing | null {
+    void version.value;
+    return nodes.value.get(dir)?.listing ?? null;
+  }
+
+  function isMissing(dir: string): boolean {
+    void version.value;
+    return missing.has(dir);
+  }
+
+  // each setView/navigateTo takes a generation; one overtaken by a newer call
+  // while it awaits a read drops its result, so the tree never lands on a
+  // folder the grid has already left
+  let viewGen = 0;
+
+  async function setView(dir: string | null) {
+    await applyView(dir, ++viewGen);
+  }
+
+  async function applyView(dir: string | null, gen: number) {
+    // a folder whose read failed is read again: it may be back
+    if (dir && (!node(dir).listing || missing.has(dir))) await load(dir);
+    if (gen !== viewGen) return;
+    viewDir.value = dir;
+    version.value++;
+  }
+
+  // a folder and everything above it, the path the tree has open to reach it
+  function chain(dir: string): string[] {
+    return [...ancestorDirs(dir), dir];
+  }
+
+  // the tree follows the grid: opens the way to dir, closes the folders the
+  // move left behind (and their insides), leaves anything else alone
+  async function navigateTo(dir: string, from: string | null) {
+    const gen = ++viewGen;
+    for (const d of chain(dir)) {
+      const n = node(d);
+      if (n.open && !missing.has(d)) continue;
+      await load(d);
+      if (gen !== viewGen) return;
+      n.open = true;
+    }
+    version.value++;
+    if (from) {
+      const keep = new Set(chain(dir));
+      for (const p of chain(from)) {
+        if (keep.has(p)) continue;
+        closeInside(p);
+        const n = nodes.value.get(p);
+        if (n) n.open = false;
+      }
+    }
+    await applyView(dir, gen);
   }
 
   function setCurrent(path: string | null) {
@@ -179,10 +239,11 @@ export function useFileTree(openFile: (path: string) => void) {
 
   // a pin is a clean workspace: everything else closes, then the chain from
   // the drive down to the pinned folder opens so its parents can stack.
-  // clicking the pin that is already open closes the whole tree instead.
+  // clicking an open pin closes the whole tree, unless it is the folder the
+  // grid is showing: that one just re-tidies.
   // returns whether the pin ended up open
   async function pinClick(pin: Pin): Promise<boolean> {
-    const wasOpen = node(pin.path).open;
+    const wasOpen = node(pin.path).open && pin.path !== viewDir.value;
     collapseAll();
     if (wasOpen) {
       version.value++;
@@ -195,19 +256,21 @@ export function useFileTree(openFile: (path: string) => void) {
 
   // re-read a directory after something inside it changed
   async function refresh(dirPath: string) {
-    if (nodes.value.get(dirPath)?.open) await load(dirPath);
+    if (nodes.value.get(dirPath)?.open || dirPath === viewDir.value) await load(dirPath);
     if (isPinned(dirPath)) refreshPinCount(dirPath);
     version.value++;
   }
 
   // the os watches exactly the folders on screen: every expanded node plus
-  // every pin (so counts stay live while collapsed). collapsed folders need
+  // every pin (so counts stay live while collapsed) plus the folder the grid
+  // shows. collapsed folders need
   // no watcher because expanding always re-reads.
   const watched = new Map<string, Promise<UnwatchFn>>();
   const wanted = computed(() => {
     void version.value;
     const set = new Set(pins.value.map((p) => p.path));
     for (const [path, n] of nodes.value) if (n.open) set.add(path);
+    if (viewDir.value) set.add(viewDir.value);
     return set;
   });
   function reconcileWatchers() {
@@ -244,7 +307,7 @@ export function useFileTree(openFile: (path: string) => void) {
       depth,
       guides: depth,
       open: n.open,
-      selected: false,
+      selected: path === viewDir.value && currentPath.value === null,
     });
     if (!n.open || !n.listing) return;
     for (const f of n.listing.folders) {
@@ -270,6 +333,7 @@ export function useFileTree(openFile: (path: string) => void) {
   const rows = computed<TreeRow[]>(() => {
     void version.value;
     void currentPath.value;
+    void viewDir.value;
     const out: TreeRow[] = [];
     for (const d of roots.value) walk(d.path, d.name, "drive", 0, out);
     return out;
@@ -277,6 +341,12 @@ export function useFileTree(openFile: (path: string) => void) {
 
   return {
     rows,
+    roots,
+    viewDir,
+    setView,
+    listing,
+    isMissing,
+    navigateTo,
     pins,
     init,
     toggle,

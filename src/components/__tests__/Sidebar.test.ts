@@ -11,6 +11,8 @@ vi.mock("@tauri-apps/plugin-fs", () => ({ watch: () => Promise.resolve(() => {})
 import { ask } from "@tauri-apps/plugin-dialog";
 import { settings, loadSettings } from "../../composables/settings";
 import Sidebar from "../Sidebar.vue";
+import { useFileTree } from "../../composables/useFileTree";
+import { TREE_KEY } from "../../composables/treeContext";
 
 const ROW = 26;
 
@@ -427,19 +429,6 @@ describe("Sidebar reveal folder", () => {
     });
   });
 
-  it("expands the folder, scrolls it to the top and emits folderRevealed", async () => {
-    const w = mount(Sidebar, {
-      props: { currentPath: null, currentFolder: null, revealFolder: "C:\\Pics" },
-      attachTo: document.body,
-    });
-    await flushPromises();
-    expect(w.findAll(".tree-row").map((r) => r.attributes("title"))).toEqual(["C:", "Pics", "Sub", "a.jpg", "b.jpg"]);
-    expect(w.findAll(".tree-row.selected")).toHaveLength(0);
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
-    expect(w.emitted("folderRevealed")).toHaveLength(1);
-    w.unmount();
-  });
-
   it("a file opened after mounting scrolls the minimum, so a visible row stays put", async () => {
     const w = mount(Sidebar, {
       props: { currentPath: null, currentFolder: null },
@@ -501,6 +490,63 @@ describe("Sidebar reveal folder", () => {
     await w.setProps({ currentPath: "C:\\Pics\\a.jpg" });
     await flushPromises();
     expect(w.find(".tree-row.selected").attributes("title")).toBe("a.jpg");
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    w.unmount();
+  });
+
+  // the row each scrollIntoView call was made on, by title
+  const scrolledRows = () =>
+    vi.mocked(Element.prototype.scrollIntoView).mock.contexts.map((el) => (el as HTMLElement).getAttribute("title"));
+
+  // also the launch case: the tree mounts first, then the app navigates to the folder
+  it("navigating to a folder scrolls its row into view the minimum", async () => {
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    await tree.navigateTo("C:\\Pics\\Sub", null);
+    await flushPromises();
+    expect(w.find(".tree-row.selected").attributes("title")).toBe("Sub");
+    expect(scrolledRows()).toEqual(["Sub"]);
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    w.unmount();
+  });
+
+  it("a tree shown with a folder already in view centers it", async () => {
+    const tree = useFileTree(() => {});
+    await tree.init();
+    await tree.navigateTo("C:\\Pics", null);
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(scrolledRows()).toEqual(["Pics"]);
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "center" });
+    w.unmount();
+  });
+
+  it("backing out of a file to its folder scrolls the folder row into view", async () => {
+    const tree = useFileTree(() => {});
+    await tree.init();
+    await tree.navigateTo("C:\\Pics", null);
+    const w = mount(Sidebar, {
+      props: { currentPath: "C:\\Pics\\a.jpg", currentFolder: "C:\\Pics", browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    await w.setProps({ currentPath: null });
+    await flushPromises();
+    expect(w.find(".tree-row.selected").attributes("title")).toBe("Pics");
+    expect(scrolledRows()).toEqual(["Pics"]);
     expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
     w.unmount();
   });
@@ -682,17 +728,239 @@ describe("Sidebar reveal folder", () => {
     expect(scrollBy).toHaveBeenLastCalledWith(0, 26);
     w.unmount();
   });
+});
 
-  it("a folder set after mount is revealed too", async () => {
+describe("Sidebar browse navigation", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    localStorage.clear();
+    document.body.innerHTML = "";
+    wire();
+    Element.prototype.scrollBy = vi.fn();
+    settings.general.openPinFirst = false;
+  });
+
+  async function mountBrowsing(browsing = true) {
     const w = mount(Sidebar, {
-      props: { currentPath: null, currentFolder: null, revealFolder: null },
+      props: { currentPath: null, currentFolder: null, browsing },
       attachTo: document.body,
     });
     await flushPromises();
-    await w.setProps({ revealFolder: "C:\\Pics" });
+    return w;
+  }
+
+  it("a folder row click emits openFolder while browsing", async () => {
+    const w = await mountBrowsing();
+    await w.findAll(".tree-row")[0].trigger("click");
     await flushPromises();
-    expect(w.findAll(".tree-row").map((r) => r.attributes("title"))).toEqual(["C:", "Pics", "Sub", "a.jpg", "b.jpg"]);
-    expect(w.emitted("folderRevealed")).toHaveLength(1);
+    expect(w.emitted("openFolder")).toEqual([["C:\\"]]);
+    expect(w.findAll(".tree-row")).toHaveLength(1);
+    w.unmount();
+  });
+
+  it("clicking the highlighted folder's row opens and closes it", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: {
+        currentPath: null,
+        currentFolder: null,
+        browsing: true,
+        // the app answers openFolder by moving the shared tree there
+        onOpenFolder: (p: string) => tree.navigateTo(p, null),
+      },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const row = () => w.findAll(".tree-row")[0];
+    // first click goes there, which opens it
+    await row().trigger("click");
+    await flushPromises();
+    expect(tree.viewDir.value).toBe("C:\\");
+    expect(row().classes()).toContain("selected");
+    expect(w.findAll(".tree-row")).toHaveLength(4);
+    // now it is the highlighted folder: the row toggles it, without going anywhere again
+    await row().trigger("click");
+    await flushPromises();
+    expect(w.findAll(".tree-row")).toHaveLength(1);
+    await row().trigger("click");
+    await flushPromises();
+    expect(w.findAll(".tree-row")).toHaveLength(4);
+    expect(w.emitted("openFolder")).toEqual([["C:\\"]]);
+    w.unmount();
+  });
+
+  it("the caret only toggles", async () => {
+    const w = await mountBrowsing();
+    await w.findAll(".tree-row")[0].find(".caret").trigger("click");
+    await flushPromises();
+    expect(w.emitted("openFolder")).toBeUndefined();
+    expect(w.findAll(".tree-row")).toHaveLength(4);
+    w.unmount();
+  });
+
+  it("while a collage is open a folder row click toggles as before", async () => {
+    const w = await mountBrowsing(false);
+    await w.findAll(".tree-row")[0].trigger("click");
+    await flushPromises();
+    expect(w.emitted("openFolder")).toBeUndefined();
+    expect(w.findAll(".tree-row")).toHaveLength(4);
+    w.unmount();
+  });
+
+  it("a pin click emits openFolder, then openFile when openPinFirst is on", async () => {
+    localStorage.setItem("mv-pins", JSON.stringify([{ path: "C:\\A", name: "A", count: 0 }]));
+    const w = await mountBrowsing();
+    await w.find(".pin-row").trigger("click");
+    await flushPromises();
+    expect(w.emitted("openFolder")).toEqual([["C:\\A"]]);
+    expect(w.emitted("openFile")).toBeUndefined();
+    w.unmount();
+
+    settings.general.openPinFirst = true;
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+      if (cmd === "list_drives") return Promise.resolve([{ path: "C:\\", name: "C:" }]);
+      if (cmd === "read_dir_entries") {
+        if (args?.path === "C:\\") return Promise.resolve({ folders: [{ path: "C:\\A", name: "A" }], files: [] });
+        if (args?.path === "C:\\A")
+          return Promise.resolve({
+            folders: [],
+            files: [{ path: "C:\\A\\x.jpg", name: "x.jpg", mediaKind: "image", mtime: 1, size: 1 }],
+          });
+      }
+      return Promise.reject(`unexpected ${cmd}`);
+    });
+    const w2 = await mountBrowsing();
+    await w2.find(".pin-row").trigger("click");
+    await flushPromises();
+    expect(w2.emitted("openFolder")).toEqual([["C:\\A"]]);
+    expect(w2.emitted("openFile")).toEqual([["C:\\A\\x.jpg"]]);
+    settings.general.openPinFirst = false;
+    w2.unmount();
+  });
+
+  it("a pin click while browsing leaves the pin heading the breadcrumb", async () => {
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+      if (cmd === "list_drives") return Promise.resolve([{ path: "C:\\", name: "C:" }]);
+      if (cmd === "read_dir_entries") {
+        if (args?.path === "C:\\") return Promise.resolve({ folders: [{ path: "C:\\A", name: "A" }], files: [] });
+        if (args?.path === "C:\\A")
+          return Promise.resolve({
+            folders: [],
+            files: [
+              { path: "C:\\A\\x.jpg", name: "x.jpg", mediaKind: "image", mtime: 2, size: 1 },
+              { path: "C:\\A\\y.jpg", name: "y.jpg", mediaKind: "image", mtime: 1, size: 1 },
+            ],
+          });
+      }
+      return Promise.reject(`unexpected ${cmd}`);
+    });
+    localStorage.setItem("mv-pins", JSON.stringify([{ path: "C:\\A", name: "A", count: 0 }]));
+
+    // a scroller of 26px rows: each row's top is its slot minus how far the tree has scrolled
+    let scrollTop = 0;
+    const ops: string[] = [];
+    const rect = Element.prototype.getBoundingClientRect;
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const i = [...document.querySelectorAll(".scroll .tree-row")].indexOf(this);
+      return { top: i < 0 ? 0 : i * 26 - scrollTop } as DOMRect;
+    };
+    Element.prototype.scrollBy = function (_x: number, y: number) {
+      scrollTop += y;
+      ops.push(`scrollBy ${y}`);
+    } as typeof Element.prototype.scrollBy;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      ops.push(`scrollIntoView ${this.getAttribute("title")}`);
+    };
+
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: {
+        currentPath: null,
+        currentFolder: null,
+        browsing: true,
+        // the app answers openFolder by moving the shared tree there
+        onOpenFolder: (p: string) => tree.navigateTo(p, null),
+      },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    ops.length = 0;
+    await w.find(".pin-row").trigger("click");
+    await flushPromises();
+
+    expect(tree.viewDir.value).toBe("C:\\A");
+    // A sits one row above the top edge, where the breadcrumb shows it, and nothing pulls it back
+    expect(ops).toEqual(["scrollBy 52"]);
+
+    Element.prototype.getBoundingClientRect = rect;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    w.unmount();
+  });
+
+  it("snapToTop leaves a folder the tree just moved to heading the breadcrumb", async () => {
+    let scrollTop = 0;
+    const rect = Element.prototype.getBoundingClientRect;
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const i = [...document.querySelectorAll(".scroll .tree-row")].indexOf(this);
+      return { top: i < 0 ? 0 : i * 26 - scrollTop } as DOMRect;
+    };
+    Element.prototype.scrollBy = function (_x: number, y: number) {
+      scrollTop += y;
+    } as typeof Element.prototype.scrollBy;
+    Element.prototype.scrollIntoView = () => {};
+
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    // the app moves the tree home, then snaps it, without waiting for a render
+    await tree.navigateTo("C:\\B", null);
+    await (w.vm as unknown as { snapToTop: (dir: string) => Promise<void> }).snapToTop("C:\\B");
+    await flushPromises();
+
+    // rows C:, A, B, C: B's row sits one row above the top edge
+    expect(scrollTop).toBe(3 * 26);
+
+    Element.prototype.getBoundingClientRect = rect;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    w.unmount();
+  });
+
+  it("the pin of the viewed folder is highlighted", async () => {
+    localStorage.setItem(
+      "mv-pins",
+      JSON.stringify([
+        { path: "C:\\A", name: "A", count: 0 },
+        { path: "C:\\B", name: "B", count: 0 },
+      ]),
+    );
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const active = () => w.findAll(".pin-row").map((r) => r.classes().includes("active"));
+    expect(active()).toEqual([false, false]);
+    tree.viewDir.value = "C:\\B";
+    await flushPromises();
+    expect(active()).toEqual([false, true]);
+    await w.setProps({ currentPath: "C:\\A\\x.jpg" });
+    await flushPromises();
+    expect(active()[0]).toBe(true);
     w.unmount();
   });
 });

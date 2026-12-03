@@ -24,6 +24,12 @@
   --color-accent-800: #343373;
   --color-accent-900: #232345;
   --font-body: "Inter", system-ui, "Segoe UI", sans-serif;
+  /* the name line and the arrows under it in the stage's top-left corner:
+     shared by the player and the folder view so their arrows line up */
+  --stage-corner-top: 8px;
+  --stage-corner-left: 12px;
+  --stage-name-line: 16px;
+  --stage-corner-gap: 4px;
   color-scheme: dark;
 }
 html,

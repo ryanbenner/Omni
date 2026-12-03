@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { keyHint } from "../composables/keymap";
 
-defineProps<{ sidebarOpen: boolean; settingsOpen?: boolean; subtitle?: string; locked?: boolean }>();
-defineEmits<{ toggleSidebar: []; toggleSettings: [] }>();
+defineProps<{
+  sidebarOpen: boolean;
+  settingsOpen?: boolean;
+  subtitle?: string;
+  locked?: boolean;
+  canBack?: boolean;
+  canForward?: boolean;
+  canHome?: boolean;
+}>();
+defineEmits<{ toggleSidebar: []; toggleSettings: []; home: []; back: []; forward: [] }>();
 
 const win = getCurrentWindow();
 </script>
@@ -32,6 +41,34 @@ const win = getCurrentWindow();
       @click="$emit('toggleSettings')"
     >
       <i class="ph ph-gear" />
+    </button>
+    <div class="tb-sep" />
+    <button
+      class="tb-icon tb-nav tb-home"
+      :disabled="locked || !canHome"
+      :inert="locked || !canHome || undefined"
+      title="Home"
+      @click="$emit('home')"
+    >
+      <i class="ph ph-house" />
+    </button>
+    <button
+      class="tb-icon tb-nav tb-back"
+      :disabled="locked || settingsOpen || !canBack"
+      :inert="locked || settingsOpen || !canBack || undefined"
+      :title="'Back' + keyHint('back')"
+      @click="$emit('back')"
+    >
+      <i class="ph ph-arrow-left" />
+    </button>
+    <button
+      class="tb-icon tb-nav tb-forward"
+      :disabled="locked || settingsOpen || !canForward"
+      :inert="locked || settingsOpen || !canForward || undefined"
+      :title="'Forward' + keyHint('forward')"
+      @click="$emit('forward')"
+    >
+      <i class="ph ph-arrow-right" />
     </button>
     <div class="tb-spacer" data-tauri-drag-region />
     <div class="tb-controls">
@@ -95,10 +132,24 @@ const win = getCurrentWindow();
   /* the two tree/settings buttons sit closer than the brand does */
   margin-left: -5px;
 }
+.tb-sep {
+  width: 1px;
+  height: 14px;
+  flex: none;
+  background: var(--color-neutral-800);
+}
 .tb-icon:hover,
 .tb-icon.active {
   background: var(--color-neutral-900);
   color: var(--color-accent-300);
+}
+.tb-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.tb-nav:disabled:hover {
+  background: none;
+  color: var(--color-neutral-400);
 }
 .tb-brand {
   display: flex;

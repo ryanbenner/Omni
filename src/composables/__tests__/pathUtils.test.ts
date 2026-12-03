@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ancestorDirs, parentDir, displayLabel, joinPath } from "../pathUtils";
+import { ancestorDirs, parentDir, displayLabel, joinPath, tileLabel } from "../pathUtils";
 
 describe("ancestorDirs", () => {
   it("walks windows paths from the drive root", () => {
@@ -46,5 +46,23 @@ describe("joinPath", () => {
     expect(joinPath("C:\\", "a.jpg")).toBe("C:\\a.jpg");
     expect(joinPath("/home/x", "a.jpg")).toBe("/home/x/a.jpg");
     expect(joinPath("/", "a.jpg")).toBe("/a.jpg");
+  });
+});
+
+describe("tileLabel", () => {
+  it("drops the folder name prefix and keeps nvidia's .DVR.mp4 as the extension", () => {
+    expect(tileLabel("Rocket League 2026.10.04 - 21.22.07.DVR.mp4", "Rocket League")).toEqual({
+      stem: "2026.10.04 - 21.22.07",
+      ext: ".DVR.mp4",
+    });
+  });
+  it("splits a plain name at its last dot", () => {
+    expect(tileLabel("clip.mp4", "Rocket League")).toEqual({ stem: "clip", ext: ".mp4" });
+  });
+  it("keeps the name when dropping the prefix would leave nothing", () => {
+    expect(tileLabel("Rocket League.mp4", "Rocket League")).toEqual({ stem: "Rocket League", ext: ".mp4" });
+  });
+  it("matches the prefix without regard to case", () => {
+    expect(tileLabel("rocket league 2026.10.04.mp4", "Rocket League")).toEqual({ stem: "2026.10.04", ext: ".mp4" });
   });
 });

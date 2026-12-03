@@ -340,9 +340,9 @@ describe("VideoPlayer file name in the letterbox band", () => {
     HTMLElement.prototype.getBoundingClientRect = original;
   });
 
-  function mountWithBand(showName: boolean, wrapW: number, wrapH: number) {
+  function mountWithBand(wrapW: number, wrapH: number) {
     HTMLElement.prototype.getBoundingClientRect = rectStub(wrapW, wrapH);
-    const w = mount(VideoPlayer, { props: { item, showName } });
+    const w = mount(VideoPlayer, { props: { item } });
     const el = w.find("video").element as HTMLVideoElement;
     Object.defineProperty(el, "videoWidth", { value: 1920, configurable: true });
     Object.defineProperty(el, "videoHeight", { value: 1080, configurable: true });
@@ -350,8 +350,8 @@ describe("VideoPlayer file name in the letterbox band", () => {
     return { w, el };
   }
 
-  it("shows the full name when the tree is open and the video leaves a band above it", async () => {
-    const { w, el } = mountWithBand(true, 800, 900); // 16:9 in a tall wrap: 225px band each side
+  it("shows the file name without a showName prop when the band fits", async () => {
+    const { w, el } = mountWithBand(800, 900); // 16:9 in a tall wrap: 225px band each side
     el.dispatchEvent(new Event("loadedmetadata"));
     await w.vm.$nextTick();
     const name = w.find(".file-name");
@@ -360,21 +360,52 @@ describe("VideoPlayer file name in the letterbox band", () => {
   });
 
   it("hides it when the video fills the wrap", async () => {
-    const { w, el } = mountWithBand(true, 800, 450); // exact 16:9: no band
+    const { w, el } = mountWithBand(800, 450); // exact 16:9: no band
     el.dispatchEvent(new Event("loadedmetadata"));
     await w.vm.$nextTick();
     expect(w.find(".file-name").exists()).toBe(false);
   });
 
-  it("hides it when the band is too thin or the tree is hidden", async () => {
-    const thin = mountWithBand(true, 800, 480); // 15px band
+  it("hides it when the band is too thin", async () => {
+    const thin = mountWithBand(800, 480); // 15px band
     thin.el.dispatchEvent(new Event("loadedmetadata"));
     await thin.w.vm.$nextTick();
     expect(thin.w.find(".file-name").exists()).toBe(false);
-    const noTree = mountWithBand(false, 800, 900);
-    noTree.el.dispatchEvent(new Event("loadedmetadata"));
-    await noTree.w.vm.$nextTick();
-    expect(noTree.w.find(".file-name").exists()).toBe(false);
+  });
+});
+
+describe("VideoPlayer back button", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("the back button emits back and hides with the controls", async () => {
+    const w = mount(VideoPlayer, { props: { item } });
+    await w.find(".video-player").trigger("pointermove");
+    const btn = w.find(".back-btn");
+    expect(btn.exists()).toBe(true);
+    expect(btn.attributes("title")).toBe("Back to folder");
+    expect(btn.classes()).not.toContain("hidden");
+    await btn.trigger("click");
+    expect(w.emitted("back")).toHaveLength(1);
+    vi.advanceTimersByTime(settings.video.hideControlsMs + 1);
+    await w.vm.$nextTick();
+    expect(w.find(".back-btn").classes()).toContain("hidden");
+  });
+});
+
+describe("VideoPlayer back button on a failed file", () => {
+  it("the error screen keeps a visible back button that emits back", async () => {
+    vi.mocked(invoke).mockResolvedValue({ kind: "damaged" });
+    const w = mount(VideoPlayer, { props: { item } });
+    mounted.push(w);
+    w.find("video").element.dispatchEvent(new Event("error"));
+    await flushPromises();
+    expect(w.find(".video-error").exists()).toBe(true);
+    const btn = w.find(".back-btn");
+    expect(btn.exists()).toBe(true);
+    expect(btn.classes()).not.toContain("hidden");
+    await btn.trigger("click");
+    expect(w.emitted("back")).toHaveLength(1);
   });
 });
 
@@ -512,12 +543,12 @@ describe("VideoPlayer damaged start", () => {
     (w.vm as unknown as { handleAction: (a: Action) => boolean }).handleAction(a);
 
   // the scan answers `start`; the probe answers damaged
-  async function failOnce(start: unknown, showName = true) {
+  async function failOnce(start: unknown) {
     vi.mocked(invoke).mockImplementation((cmd) =>
       Promise.resolve(cmd === "clean_start" ? start : { kind: "damaged" }),
     );
     HTMLElement.prototype.getBoundingClientRect = rectStub; // 16:9 in a tall wrap: a band above
-    const w = mount(VideoPlayer, { props: { item, showName } });
+    const w = mount(VideoPlayer, { props: { item } });
     mounted.push(w);
     const el = w.find("video").element as HTMLVideoElement;
     Object.defineProperty(el, "videoWidth", { value: 1920, configurable: true });
@@ -541,11 +572,6 @@ describe("VideoPlayer damaged start", () => {
     expect(w.find("video").attributes("src")).toMatch(/#t=18\.001$/);
     const parts = w.findAll(".file-name > span").map((x) => x.text());
     expect(parts).toEqual(["a.mp4", "·", "First 0:18 didn't save"]);
-  });
-
-  it("shows the note alone when the name is hidden", async () => {
-    const { w } = await failOnce(18.001, false);
-    expect(w.find(".file-name").text()).toBe("First 0:18 didn't save");
   });
 
   it("never seeks into the damaged part", async () => {

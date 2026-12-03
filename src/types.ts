@@ -43,9 +43,9 @@ export type ViewerAction =
   | { type: "exitCollage" }
   | { type: "enterCollage" };
 
-export type StageKind = "video" | "image" | "collage" | "pdf";
+export type StageKind = "video" | "image" | "collage" | "pdf" | "browse";
 
-export type AppAction = { type: "prevFile" } | { type: "nextFile" };
+export type AppAction = { type: "prevFile" } | { type: "nextFile" } | { type: "back" } | { type: "forward" };
 
 export interface DriveInfo {
   path: string;
@@ -60,6 +60,12 @@ export interface FolderEntry {
 export interface DirListing {
   folders: FolderEntry[];
   files: MediaItem[];
+}
+
+export interface FolderSummary {
+  path: string;
+  count: number;
+  cover: MediaItem | null;
 }
 
 export interface Pin {

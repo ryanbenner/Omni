@@ -89,6 +89,14 @@ describe("Viewer", () => {
     expect(w.emitted("navigate")).toEqual([[1]]);
   });
 
+  it("forwards back from the child", async () => {
+    for (const item of [videoItem, imageItem]) {
+      const w = mount(Viewer, { props: { item } });
+      await w.find(".back-btn").trigger("click");
+      expect(w.emitted("back")).toEqual([[]]);
+    }
+  });
+
   it("renders the async PdfViewer for pdfs and forwards its actions", async () => {
     const w = mount(Viewer, { props: { item: pdfItem, hasPrev: true } });
     // the async component's dynamic import needs real wall-clock time to

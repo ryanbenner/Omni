@@ -71,7 +71,8 @@ import App from "../../App.vue";
 import Sidebar from "../Sidebar.vue";
 import Titlebar from "../Titlebar.vue";
 import Viewer from "../Viewer.vue";
-import { ask, message } from "@tauri-apps/plugin-dialog";
+import BrowseView from "../BrowseView.vue";
+import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { exists } from "@tauri-apps/plugin-fs";
 import { getMatches } from "@tauri-apps/plugin-cli";
 import { emptyDoc } from "../../composables/collageFile";
@@ -95,8 +96,19 @@ beforeEach(() => {
     if (cmd === "scan_media") return Promise.resolve(scan(args!.path!));
     if (cmd === "list_drives") return Promise.resolve([]);
     if (cmd === "read_dir_entries") return Promise.resolve({ folders: [], files: [] });
+    if (cmd === "folder_summaries") return Promise.resolve([]);
+    if (cmd === "thumbnail") return Promise.reject("no thumbnail");
     return Promise.reject(`unexpected ${cmd}`);
   });
+  // jsdom has no IntersectionObserver; the grid's thumbnails are not under test here
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   readCollageMock.mockReset().mockResolvedValue(emptyDoc());
   wallSpies.addPaths.mockReset();
   wallSpies.requestLeave.mockReset().mockResolvedValue(true);
@@ -108,7 +120,10 @@ beforeEach(() => {
   vi.mocked(ask).mockReset();
   localStorage.clear();
   vi.mocked(exists).mockImplementation(() => Promise.resolve(true));
+  vi.mocked(open).mockReset();
   loadSettings();
+  // most tests start on the drives screen; the launch tests pick their own mode
+  settings.general.launch = "drives";
   document.body.innerHTML = "";
 });
 
@@ -129,7 +144,7 @@ describe("App collage routing", () => {
     await app(w).openFile("/p/w.collage");
     await flushPromises();
     expect(w.find(".wall-stub").exists()).toBe(false);
-    expect(w.find(".error-text").text()).toContain("unsupported collage version 9");
+    expect(w.find(".browse-notice").text()).toContain("unsupported collage version 9");
     w.unmount();
   });
 
@@ -302,7 +317,7 @@ describe("App collage routing", () => {
     });
     await app(w).openFile("/p/x.jpg");
     await flushPromises();
-    expect(w.find(".error-text").text()).toBe("scan failed");
+    expect(w.find(".browse-notice").text()).toBe("scan failed");
     w.unmount();
   });
 
@@ -702,6 +717,45 @@ describe("App settings", () => {
     w.unmount();
   });
 
+  it("home from inside settings closes them and opens the home folder", async () => {
+    settings.general.homeFolder = "/home/clips";
+    const w = await mountApp();
+    await w.findComponent(BrowseView).vm.$emit("openFolder", "/a");
+    await flushPromises();
+    await w.find(".tb-gear").trigger("click");
+    await w.find(".tb-home").trigger("click");
+    await flushPromises();
+    expect(w.find(".settings").exists()).toBe(false);
+    expect(w.findComponent(BrowseView).props("location")).toEqual({ kind: "folder", path: "/home/clips" });
+    w.unmount();
+  });
+
+  it("home from inside settings asks first when there are unsaved edits", async () => {
+    settings.general.homeFolder = "/home/clips";
+    const w = await mountApp();
+    await w.findComponent(BrowseView).vm.$emit("openFolder", "/a");
+    await flushPromises();
+    await w.find(".tb-gear").trigger("click");
+    await w.findAll("[role=switch]")[2].trigger("click");
+    await w.find(".tb-home").trigger("click");
+    await flushPromises();
+    expect(w.find(".dialog").exists()).toBe(true);
+    // staying keeps settings and the folder underneath
+    await w.find(".dialog .btn-stay").trigger("click");
+    await flushPromises();
+    expect(w.find(".settings").exists()).toBe(true);
+    expect(w.findComponent(BrowseView).props("location")).toEqual({ kind: "folder", path: "/a" });
+    // leaving without saving drops the edit and goes home
+    await w.find(".tb-home").trigger("click");
+    await flushPromises();
+    await w.find(".dialog .btn-revert").trigger("click");
+    await flushPromises();
+    expect(w.find(".settings").exists()).toBe(false);
+    expect(settings.general.wrapAround).toBe(false);
+    expect(w.findComponent(BrowseView).props("location")).toEqual({ kind: "folder", path: "/home/clips" });
+    w.unmount();
+  });
+
   it("settings reopen clean after a second-instance close dropped pending edits", async () => {
     const w = await mountApp();
     await w.find(".tb-gear").trigger("click");
@@ -720,9 +774,10 @@ describe("App settings", () => {
   });
 });
 
-describe("App reopen at launch", () => {
+describe("App launch", () => {
   const readsOf = (path: string) =>
     invokeMock.mock.calls.filter((c) => c[0] === "read_dir_entries" && c[1]?.path === path).length;
+  const browse = (w: ReturnType<typeof mount>) => w.findComponent(BrowseView);
 
   it("records the last opened picture or video", async () => {
     const w = await mountApp();
@@ -732,63 +787,150 @@ describe("App reopen at launch", () => {
     w.unmount();
   });
 
-  it("mode off opens nothing", async () => {
+  it("launch This PC shows the drives and reopens nothing", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
+    localStorage.setItem("mv-last-folder", "/p");
+    settings.general.homeFolder = "/home/clips";
     const w = await mountApp();
     expect(invokeMock).not.toHaveBeenCalledWith("scan_media", expect.anything());
     expect(readsOf("/p")).toBe(0);
-    expect(w.find(".empty").exists()).toBe(true);
+    expect(readsOf("/home/clips")).toBe(0);
+    expect(browse(w).props("location")).toEqual({ kind: "drives" });
+    expect(w.find(".first-run").exists()).toBe(false);
     w.unmount();
   });
 
-  it("mode file reopens the stored file", async () => {
+  it("launch home opens the home folder grid", async () => {
+    settings.general.launch = "home";
+    settings.general.homeFolder = "/home/clips";
+    const w = await mountApp();
+    expect(readsOf("/home/clips")).toBeGreaterThan(0);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/home/clips" });
+    expect(w.find(".first-run").exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("launch home with no home folder shows the first-run prompt", async () => {
+    settings.general.launch = "home";
+    const w = await mountApp();
+    const prompt = w.find(".first-run");
+    expect(prompt.exists()).toBe(true);
+    expect(prompt.text()).toContain("Choose a home folder");
+    expect(browse(w).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("choosing a folder in the prompt saves it and opens it", async () => {
+    settings.general.launch = "home";
+    vi.mocked(open).mockResolvedValue("D:\\Clips");
+    const w = await mountApp();
+    await w.find(".fr-choose").trigger("click");
+    await flushPromises();
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false });
+    expect(settings.general.homeFolder).toBe("D:\\Clips");
+    expect(w.find(".first-run").exists()).toBe(false);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "D:\\Clips" });
+    w.unmount();
+  });
+
+  it("browse drives instead leaves the prompt for the drives", async () => {
+    settings.general.launch = "home";
+    const w = await mountApp();
+    await w.find(".fr-drives").trigger("click");
+    await flushPromises();
+    expect(w.find(".first-run").exists()).toBe(false);
+    expect(browse(w).props("location")).toEqual({ kind: "drives" });
+    expect(settings.general.homeFolder).toBeNull();
+    w.unmount();
+  });
+
+  it("a file opened from Explorer replaces the prompt", async () => {
+    settings.general.launch = "home";
+    const w = await mountApp();
+    singleInstanceHandlers[0]({ payload: ["omni.exe", "/p/a.jpg"] });
+    await flushPromises();
+    expect(w.find(".first-run").exists()).toBe(false);
+    expect(w.findComponent(Viewer).props("item").path).toBe("/p/a.jpg");
+    w.unmount();
+  });
+
+  it("a missing home folder shows the drives with a notice", async () => {
+    settings.general.launch = "home";
+    settings.general.homeFolder = "/gone";
+    vi.mocked(exists).mockImplementation((p) => Promise.resolve(p !== "/gone"));
+    vi.mocked(open).mockResolvedValue("/new/home");
+    const w = await mountApp();
+    expect(readsOf("/gone")).toBe(0);
+    expect(browse(w).props("location")).toEqual({ kind: "drives" });
+    expect(w.find(".browse-notice").text()).toContain("Home folder not found");
+    // a way to choose again sits with the notice
+    await w.find(".browse-notice .fr-again").trigger("click");
+    await flushPromises();
+    expect(settings.general.homeFolder).toBe("/new/home");
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/new/home" });
+    expect(w.find(".browse-notice").exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("launch file reopens the last file with its folder behind it", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     const w = await mountApp();
     expect(invokeMock).toHaveBeenCalledWith("scan_media", { path: "/p/a.jpg", showHidden: false });
-    expect(w.find(".empty").exists()).toBe(false);
+    expect(w.findComponent(Viewer).props("item").path).toBe("/p/a.jpg");
+    w.findComponent(Titlebar).vm.$emit("back");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
     w.unmount();
   });
 
-  it("mode file with the file gone falls back to its folder", async () => {
+  it("launch file with the file gone falls back to its folder", async () => {
     localStorage.setItem("mv-last-file", "/p/gone.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     vi.mocked(exists).mockImplementation((p) => Promise.resolve(p !== "/p/gone.jpg"));
     const w = await mountApp();
     await flushPromises();
     expect(invokeMock).not.toHaveBeenCalledWith("scan_media", expect.anything());
     expect(readsOf("/p")).toBeGreaterThan(0);
-    expect(w.find(".empty").exists()).toBe(true);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
     w.unmount();
   });
 
-  it("mode folder reveals the folder and leaves the stage empty", async () => {
+  it("launch folder opens the last viewed folder", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "folder";
+    localStorage.setItem("mv-last-folder", "/q/sub");
+    settings.general.launch = "folder";
     const w = await mountApp();
     await flushPromises();
     expect(invokeMock).not.toHaveBeenCalledWith("scan_media", expect.anything());
-    expect(readsOf("/p")).toBeGreaterThan(0);
-    expect(w.find(".empty").exists()).toBe(true);
+    expect(readsOf("/q/sub")).toBeGreaterThan(0);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/q/sub" });
     w.unmount();
   });
 
-  it("a stored file whose folder is also gone does nothing", async () => {
+  it("launch folder with no last folder falls back to home", async () => {
+    settings.general.launch = "folder";
+    settings.general.homeFolder = "/home/clips";
+    const w = await mountApp();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/home/clips" });
+    w.unmount();
+  });
+
+  it("a last file whose folder is also gone falls back to the first-run prompt", async () => {
     localStorage.setItem("mv-last-file", "/gone/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     vi.mocked(exists).mockResolvedValue(false);
     const w = await mountApp();
     await flushPromises();
     expect(invokeMock).not.toHaveBeenCalledWith("scan_media", expect.anything());
     expect(readsOf("/gone")).toBe(0);
-    expect(w.find(".empty").exists()).toBe(true);
-    expect(w.find(".error-text").exists()).toBe(false);
+    expect(w.find(".first-run").exists()).toBe(true);
     w.unmount();
   });
 
   it("a stored collage path is ignored", async () => {
     localStorage.setItem("mv-last-file", "/p/w.collage");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     const w = await mountApp();
     await flushPromises();
     expect(invokeMock).not.toHaveBeenCalledWith("scan_media", expect.anything());
@@ -797,9 +939,22 @@ describe("App reopen at launch", () => {
     w.unmount();
   });
 
+  it("a CLI file opens with its folder behind it", async () => {
+    settings.general.launch = "home";
+    vi.mocked(getMatches).mockResolvedValueOnce({ args: { file: { value: "/p/cli.mp4" } } } as never);
+    const w = await mountApp();
+    expect(w.findComponent(Viewer).props("item").path).toBe("/p/cli.mp4");
+    expect(w.find(".first-run").exists()).toBe(false);
+    w.findComponent(Titlebar).vm.$emit("back");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    expect(w.findComponent(Titlebar).props("canBack")).toBe(false);
+    w.unmount();
+  });
+
   it("a file on the command line wins over reopen", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     vi.mocked(getMatches).mockResolvedValueOnce({ args: { file: { value: "/p/cli.mp4" } } } as never);
     const w = await mountApp();
     expect(invokeMock).toHaveBeenCalledWith("scan_media", { path: "/p/cli.mp4", showHidden: false });
@@ -807,23 +962,21 @@ describe("App reopen at launch", () => {
     w.unmount();
   });
 
-  it("a pending folder is revealed when the hidden sidebar is shown later", async () => {
-    localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "folder";
+  it("the last folder opens in the grid with the file tree hidden", async () => {
+    localStorage.setItem("mv-last-folder", "/p");
+    settings.general.launch = "folder";
     settings.general.sidebarAtLaunch = false;
     const w = await mountApp();
     await flushPromises();
     expect(w.findComponent(Sidebar).exists()).toBe(false);
-    expect(readsOf("/p")).toBe(0);
-    await w.find(".tb-sidebar").trigger("click");
-    await flushPromises();
     expect(readsOf("/p")).toBeGreaterThan(0);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
     w.unmount();
   });
 
   it("a file the user opens while reopen is still checking wins", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     let resolveExists!: (v: boolean) => void;
     vi.mocked(exists).mockImplementationOnce(() => new Promise<boolean>((r) => (resolveExists = r)));
     const w = await mountApp();
@@ -836,31 +989,272 @@ describe("App reopen at launch", () => {
     w.unmount();
   });
 
+  it("a file the user opens while the home folder is still checking wins", async () => {
+    settings.general.launch = "home";
+    settings.general.homeFolder = "/home/clips";
+    let resolveExists!: (v: boolean) => void;
+    vi.mocked(exists).mockImplementationOnce(() => new Promise<boolean>((r) => (resolveExists = r)));
+    const w = await mountApp();
+    await app(w).openFile("/p/user.jpg");
+    await flushPromises();
+    resolveExists(true);
+    await flushPromises();
+    expect(readsOf("/home/clips")).toBe(0);
+    expect(w.findComponent(Viewer).props("item").path).toBe("/p/user.jpg");
+    w.unmount();
+  });
+
   it("a command-line file that fails to open still wins over reopen", async () => {
     localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "file";
+    settings.general.launch = "file";
     vi.mocked(getMatches).mockResolvedValueOnce({ args: { file: { value: "/p/bad.mp4" } } } as never);
     const base = invokeMock.getMockImplementation()!;
     invokeMock.mockImplementation((cmd: string, args?: { path?: string }) =>
       cmd === "scan_media" && args?.path === "/p/bad.mp4" ? Promise.reject("scan failed") : base(cmd, args),
     );
     const w = await mountApp();
-    expect(w.find(".error-text").text()).toBe("scan failed");
+    expect(w.find(".browse-notice").text()).toBe("scan failed");
     expect(invokeMock).not.toHaveBeenCalledWith("scan_media", { path: "/p/a.jpg", showHidden: false });
     w.unmount();
   });
+});
 
-  it("opening a collage drops a pending folder", async () => {
-    localStorage.setItem("mv-last-file", "/p/a.jpg");
-    settings.general.reopen = "folder";
-    settings.general.sidebarAtLaunch = false;
-    const w = await mountApp();
+describe("App navigation", () => {
+  const browse = (w: ReturnType<typeof mount>) => w.findComponent(BrowseView);
+  const titlebar = (w: ReturnType<typeof mount>) => w.findComponent(Titlebar);
+  async function step(w: ReturnType<typeof mount>, ev: "back" | "forward" | "home") {
+    titlebar(w).vm.$emit(ev);
     await flushPromises();
+  }
+  async function openFolder(w: ReturnType<typeof mount>, path: string) {
+    browse(w).vm.$emit("openFolder", path);
+    await flushPromises();
+  }
+  // a folder of three pictures, newest first, so prev/next have somewhere to go
+  function threePictures() {
+    const base = invokeMock.getMockImplementation()!;
+    const items = ["/p/a.jpg", "/p/b.jpg", "/p/c.jpg"].map((path, i) => ({
+      path,
+      kind: "image",
+      name: path.slice(3),
+      mtime: 3 - i,
+      size: 0,
+    }));
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) =>
+      cmd === "scan_media"
+        ? Promise.resolve({ items, startIndex: items.findIndex((it) => it.path === args!.path) })
+        : base(cmd, args),
+    );
+  }
+
+  it("deleting the folder on screen steps up to its parent", async () => {
+    const w = await mountApp();
+    await openFolder(w, "/p/old");
+    w.findComponent(Sidebar).vm.$emit("fileDeleted", "/p/old");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    // deleting some other folder leaves the view alone
+    w.findComponent(Sidebar).vm.$emit("fileDeleted", "/p/other");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    w.unmount();
+  });
+
+  it("deleting a pinned folder drops its pin", async () => {
+    localStorage.setItem("mv-pins", JSON.stringify([{ path: "/p/old", name: "old", count: 0 }]));
+    const w = await mountApp();
+    browse(w).vm.$emit("fileDeleted", "/p/old");
+    await flushPromises();
+    expect(JSON.parse(localStorage.getItem("mv-pins")!)).toEqual([]);
+    w.unmount();
+  });
+
+  it("a file handed over by a second instance can be backed out of to its folder", async () => {
+    const w = await mountApp();
+    await openFolder(w, "/a");
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/a" });
+    singleInstanceHandlers[0]({ payload: ["omni.exe", "/b/x.mp4"] });
+    await flushPromises();
+    expect(w.findComponent(Viewer).props("item").path).toBe("/b/x.mp4");
+    expect(browse(w).exists()).toBe(false);
+    await step(w, "back");
+    expect(w.findComponent(Viewer).exists()).toBe(false);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/b" });
+    expect(browse(w).props("highlight")).toBe("/b/x.mp4");
+    w.unmount();
+  });
+
+  it("the folder view's arrows follow history and move through it", async () => {
+    const w = await mountApp();
+    await openFolder(w, "/a");
+    await openFolder(w, "/b");
+    expect(browse(w).props("canBack")).toBe(true);
+    expect(browse(w).props("canForward")).toBe(false);
+    browse(w).vm.$emit("back");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/a" });
+    expect(browse(w).props("canForward")).toBe(true);
+    browse(w).vm.$emit("forward");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/b" });
+    w.unmount();
+  });
+
+  it("prev/next replace the history entry", async () => {
+    threePictures();
+    const w = await mountApp();
+    await openFolder(w, "/p");
+    browse(w).vm.$emit("openFile", "/p/a.jpg");
+    await flushPromises();
+    w.findComponent(Viewer).vm.$emit("navigate", 1);
+    await flushPromises();
+    w.findComponent(Viewer).vm.$emit("navigate", 1);
+    await flushPromises();
+    expect(w.findComponent(Viewer).props("item").path).toBe("/p/c.jpg");
+    await step(w, "back");
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    expect(browse(w).props("highlight")).toBe("/p/c.jpg");
+    expect(titlebar(w).props("canBack")).toBe(false);
+    w.unmount();
+  });
+
+  it("the viewer back button returns to the folder grid", async () => {
+    const w = await mountApp();
+    await app(w).openFile("/p/a.jpg");
+    await flushPromises();
+    await w.find(".back-btn").trigger("click");
+    await flushPromises();
+    expect(w.findComponent(Viewer).exists()).toBe(false);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    expect(browse(w).props("highlight")).toBe("/p/a.jpg");
+    w.unmount();
+  });
+
+  it("forward re-opens the clip after back", async () => {
+    const w = await mountApp();
+    await app(w).openFile("/p/v.mp4");
+    await flushPromises();
+    expect(titlebar(w).props("canForward")).toBe(false);
+    await step(w, "back");
+    expect(titlebar(w).props("canForward")).toBe(true);
+    await step(w, "forward");
+    expect(w.findComponent(Viewer).props("item").path).toBe("/p/v.mp4");
+    expect(titlebar(w).props("canForward")).toBe(false);
+    expect(titlebar(w).props("canBack")).toBe(true);
+    w.unmount();
+  });
+
+  it("home goes to the home folder and is disabled without one", async () => {
+    const w = await mountApp();
+    expect(titlebar(w).props("canHome")).toBe(false);
+    settings.general.homeFolder = "/home/clips";
+    await flushPromises();
+    expect(titlebar(w).props("canHome")).toBe(true);
+    await app(w).openFile("/p/a.jpg");
+    await flushPromises();
+    await step(w, "home");
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/home/clips" });
+    await step(w, "back");
+    expect(w.findComponent(Viewer).props("item").path).toBe("/p/a.jpg");
+    w.unmount();
+  });
+
+  it("home snaps the home folder to the top of the tree", async () => {
+    const base = invokeMock.getMockImplementation()!;
+    const sub: Record<string, string> = { "/": "/home", "/home": "/home/clips" };
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+      if (cmd === "list_drives") return Promise.resolve([{ path: "/", name: "/" }]);
+      const dir = sub[args?.path ?? ""];
+      if (cmd === "read_dir_entries" && dir)
+        return Promise.resolve({ folders: [{ path: dir, name: dir.split("/").pop() }], files: [] });
+      return base(cmd, args);
+    });
+    const { scrollBy: noScrollBy, scrollIntoView: noScrollIntoView } = Element.prototype;
+    const scrollBy = vi.fn();
+    Element.prototype.scrollBy = scrollBy;
+    Element.prototype.scrollIntoView = () => {};
+    settings.general.homeFolder = "/home/clips";
+    const w = await mountApp();
+    await app(w).openFile("/p/a.jpg");
+    await flushPromises();
+    scrollBy.mockClear();
+    await step(w, "home");
+    // rects are all zero in jsdom, so the move is just the one-row offset that
+    // tucks home's row under the breadcrumb
+    expect(scrollBy).toHaveBeenLastCalledWith(0, 26);
+    Element.prototype.scrollBy = noScrollBy;
+    Element.prototype.scrollIntoView = noScrollIntoView;
+    w.unmount();
+  });
+
+  it("deleting the last file in a folder lands on the folder grid", async () => {
+    const base = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) =>
+      cmd === "delete_file" ? Promise.resolve() : base(cmd, args),
+    );
+    const w = await mountApp();
+    await app(w).openFile("/p/v.mp4");
+    await flushPromises();
+    w.findComponent(Viewer).vm.$emit("deleteFile");
+    await flushPromises();
+    expect(w.findComponent(Viewer).exists()).toBe(false);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    expect(browse(w).props("notice")).toBeNull();
+    expect(titlebar(w).props("canForward")).toBe(false);
+    w.unmount();
+  });
+
+  it("on a collage, titlebar back asks to leave; a refusal stays on the wall; a yes shows the folder you entered from", async () => {
+    const w = await mountApp();
+    await openFolder(w, "/q");
+    await openFolder(w, "/p");
     app(w).enterCollage([]);
     await flushPromises();
-    await w.find(".tb-sidebar").trigger("click");
+    expect(w.findComponent(Sidebar).props("browsing")).toBe(false);
+    wallSpies.requestLeave.mockResolvedValue(false);
+    await step(w, "back");
+    expect(wallSpies.requestLeave).toHaveBeenCalledWith(false);
+    expect(w.find(".wall-stub").exists()).toBe(true);
+    wallSpies.requestLeave.mockResolvedValue(true);
+    await step(w, "back");
+    expect(w.find(".wall-stub").exists()).toBe(false);
+    // the cursor did not move: this is where the wall was entered from
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    expect(w.findComponent(Sidebar).props("browsing")).toBe(true);
+    await step(w, "back");
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/q" });
+    w.unmount();
+  });
+
+  it("mouse side buttons go back and forward", async () => {
+    const w = await mountApp();
+    await app(w).openFile("/p/a.jpg");
     await flushPromises();
-    expect(readsOf("/p")).toBe(0);
+    const down = new MouseEvent("mousedown", { button: 3, cancelable: true });
+    window.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    window.dispatchEvent(new MouseEvent("mouseup", { button: 3 }));
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    window.dispatchEvent(new MouseEvent("mouseup", { button: 4 }));
+    await flushPromises();
+    expect(w.findComponent(Viewer).props("item").path).toBe("/p/a.jpg");
+    // ignored while settings are open
+    await w.find(".tb-gear").trigger("click");
+    window.dispatchEvent(new MouseEvent("mouseup", { button: 3 }));
+    await flushPromises();
+    expect(w.findComponent(Viewer).exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("a bound back key goes back from the browse screen", async () => {
+    settings.keybinds.back = "Backspace";
+    const w = await mountApp();
+    await openFolder(w, "/p");
+    await openFolder(w, "/p/sub");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace" }));
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
     w.unmount();
   });
 });

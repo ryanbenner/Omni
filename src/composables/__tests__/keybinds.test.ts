@@ -109,4 +109,14 @@ describe("keybinds", () => {
     expect(v.mute).toBe("shift++");
     expect(v.trimIn).toBe("ctrl+shift+q");
   });
+
+  it("back and forward ship unbound", () => {
+    expect(defaultKeybinds().back).toBeNull();
+    expect(defaultKeybinds().forward).toBeNull();
+  });
+
+  it("validateKeybinds keeps a user's back bind and fills null for old saves", () => {
+    expect(validateKeybinds({}).back).toBeNull();
+    expect(validateKeybinds({ back: "Backspace" }).back).toBe("Backspace");
+  });
 });
