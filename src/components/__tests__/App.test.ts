@@ -717,6 +717,45 @@ describe("App settings", () => {
     w.unmount();
   });
 
+  it("home from inside settings closes them and opens the home folder", async () => {
+    settings.general.homeFolder = "/home/clips";
+    const w = await mountApp();
+    await w.findComponent(BrowseView).vm.$emit("openFolder", "/a");
+    await flushPromises();
+    await w.find(".tb-gear").trigger("click");
+    await w.find(".tb-home").trigger("click");
+    await flushPromises();
+    expect(w.find(".settings").exists()).toBe(false);
+    expect(w.findComponent(BrowseView).props("location")).toEqual({ kind: "folder", path: "/home/clips" });
+    w.unmount();
+  });
+
+  it("home from inside settings asks first when there are unsaved edits", async () => {
+    settings.general.homeFolder = "/home/clips";
+    const w = await mountApp();
+    await w.findComponent(BrowseView).vm.$emit("openFolder", "/a");
+    await flushPromises();
+    await w.find(".tb-gear").trigger("click");
+    await w.findAll("[role=switch]")[2].trigger("click");
+    await w.find(".tb-home").trigger("click");
+    await flushPromises();
+    expect(w.find(".dialog").exists()).toBe(true);
+    // staying keeps settings and the folder underneath
+    await w.find(".dialog .btn-stay").trigger("click");
+    await flushPromises();
+    expect(w.find(".settings").exists()).toBe(true);
+    expect(w.findComponent(BrowseView).props("location")).toEqual({ kind: "folder", path: "/a" });
+    // leaving without saving drops the edit and goes home
+    await w.find(".tb-home").trigger("click");
+    await flushPromises();
+    await w.find(".dialog .btn-revert").trigger("click");
+    await flushPromises();
+    expect(w.find(".settings").exists()).toBe(false);
+    expect(settings.general.wrapAround).toBe(false);
+    expect(w.findComponent(BrowseView).props("location")).toEqual({ kind: "folder", path: "/home/clips" });
+    w.unmount();
+  });
+
   it("settings reopen clean after a second-instance close dropped pending edits", async () => {
     const w = await mountApp();
     await w.find(".tb-gear").trigger("click");

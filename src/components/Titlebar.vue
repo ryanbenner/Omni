@@ -45,8 +45,8 @@ const win = getCurrentWindow();
     <div class="tb-sep" />
     <button
       class="tb-icon tb-nav tb-home"
-      :disabled="locked || settingsOpen || !canHome"
-      :inert="locked || settingsOpen || !canHome || undefined"
+      :disabled="locked || !canHome"
+      :inert="locked || !canHome || undefined"
       title="Home"
       @click="$emit('home')"
     >

@@ -47,14 +47,20 @@ describe("Titlebar", () => {
     expect(w.find(".tb-sidebar").attributes("disabled")).toBeUndefined();
   });
 
-  it("home, back and forward are disabled while settings is open", async () => {
+  it("back and forward are disabled while settings is open, home stays usable", async () => {
     const props = { sidebarOpen: true, canBack: true, canForward: true, canHome: true };
     const w = mount(Titlebar, { props: { ...props, settingsOpen: true } });
-    for (const c of [".tb-home", ".tb-back", ".tb-forward"]) {
+    for (const c of [".tb-back", ".tb-forward"]) {
       expect(w.find(c).attributes("disabled")).toBeDefined();
       expect(w.find(c).attributes("inert")).toBeDefined();
     }
-    await w.setProps({ settingsOpen: false });
+    expect(w.find(".tb-home").attributes("disabled")).toBeUndefined();
+    await w.find(".tb-home").trigger("click");
+    expect(w.emitted("home")).toHaveLength(1);
+    // with no home folder it is greyed out, settings open or not
+    await w.setProps({ canHome: false });
+    expect(w.find(".tb-home").attributes("disabled")).toBeDefined();
+    await w.setProps({ settingsOpen: false, canHome: true });
     for (const c of [".tb-home", ".tb-back", ".tb-forward"]) {
       expect(w.find(c).attributes("disabled")).toBeUndefined();
     }

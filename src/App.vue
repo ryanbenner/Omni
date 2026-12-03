@@ -41,14 +41,19 @@ const sidebar = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsOpen = ref(false);
 const settingsModal = ref<InstanceType<typeof SettingsModal> | null>(null);
 
-// closing through the gear asks about pending edits; the modal answers false on stay
+// closing asks about pending edits; the modal answers false on stay
+async function closeSettings(): Promise<boolean> {
+  if (!settingsOpen.value) return true;
+  const ok = await (settingsModal.value?.requestClose() ?? Promise.resolve(true));
+  if (ok) settingsOpen.value = false;
+  return ok;
+}
 async function toggleSettings() {
   if (!settingsOpen.value) {
     settingsOpen.value = true;
     return;
   }
-  const ok = await (settingsModal.value?.requestClose() ?? Promise.resolve(true));
-  if (ok) settingsOpen.value = false;
+  await closeSettings();
 }
 
 interface WallHandle {
@@ -191,7 +196,7 @@ async function travel(dir: "back" | "forward") {
 
 async function goHome() {
   const home = settings.general.homeFolder;
-  if (!home || !(await closeWall())) return;
+  if (!home || !(await closeSettings()) || !(await closeWall())) return;
   await goFolder(home);
   // home heads the tree, as a pin does; unless a newer move overtook it
   if (tree.viewDir.value === home) sidebar.value?.snapToTop(home);
