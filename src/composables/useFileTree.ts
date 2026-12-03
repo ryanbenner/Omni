@@ -149,7 +149,8 @@ export function useFileTree(openFile: (path: string) => void) {
   }
 
   async function applyView(dir: string | null, gen: number) {
-    if (dir && !node(dir).listing) await load(dir);
+    // a folder whose read failed is read again: it may be back
+    if (dir && (!node(dir).listing || missing.has(dir))) await load(dir);
     if (gen !== viewGen) return;
     viewDir.value = dir;
     version.value++;
@@ -166,7 +167,7 @@ export function useFileTree(openFile: (path: string) => void) {
     const gen = ++viewGen;
     for (const d of chain(dir)) {
       const n = node(d);
-      if (n.open) continue;
+      if (n.open && !missing.has(d)) continue;
       await load(d);
       if (gen !== viewGen) return;
       n.open = true;

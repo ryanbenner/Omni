@@ -327,6 +327,40 @@ describe("live updates", () => {
       expect(tree.isMissing("C:\\Users")).toBe(false);
     });
 
+    // C:\Back fails to read until the test brings it back
+    function flakyBack() {
+      let back = false;
+      invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+        if (cmd === "list_drives") return Promise.resolve(drives);
+        if (args?.path === "C:\\") return Promise.resolve({ folders: [{ path: "C:\\Back", name: "Back" }], files: [] });
+        if (args?.path === "C:\\Back") return back ? Promise.resolve(usersListing) : Promise.reject("gone");
+        return Promise.resolve({ folders: [], files: [] });
+      });
+      return () => (back = true);
+    }
+
+    it("setView re-reads a missing folder once it is back", async () => {
+      const restore = flakyBack();
+      const tree = await setup();
+      await tree.setView("C:\\Back");
+      expect(tree.isMissing("C:\\Back")).toBe(true);
+      restore();
+      await tree.setView("C:\\Back");
+      expect(tree.isMissing("C:\\Back")).toBe(false);
+      expect(tree.listing("C:\\Back")).toEqual(usersListing);
+    });
+
+    it("navigateTo re-reads a missing folder once it is back", async () => {
+      const restore = flakyBack();
+      const tree = await setup();
+      await tree.navigateTo("C:\\Back", null);
+      expect(tree.isMissing("C:\\Back")).toBe(true);
+      restore();
+      await tree.navigateTo("C:\\Back", "C:\\Back");
+      expect(tree.isMissing("C:\\Back")).toBe(false);
+      expect(tree.listing("C:\\Back")).toEqual(usersListing);
+    });
+
     it("exposes the drive roots", async () => {
       const tree = await setup();
       expect(tree.roots.value).toEqual(drives);
