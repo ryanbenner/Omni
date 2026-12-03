@@ -76,4 +76,19 @@ describe("FileMenu", () => {
     expect(w.emitted("close")).toHaveLength(2);
     w.unmount();
   });
+
+  it("a press or Escape during a pending delete neither closes nor loses deleted", async () => {
+    settings.general.confirmDelete = false;
+    let finish!: () => void;
+    invokeMock.mockImplementation(() => new Promise<void>((r) => (finish = r)));
+    const w = open();
+    await item(w, "Delete").trigger("click");
+    window.dispatchEvent(new Event("pointerdown"));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(w.emitted("close")).toBeUndefined();
+    finish();
+    await flushPromises();
+    expect(w.emitted("deleted")).toEqual([["C:\dir\a.png"]]);
+    expect(w.emitted("close")).toHaveLength(1);
+  });
 });

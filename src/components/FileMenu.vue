@@ -30,9 +30,14 @@ function canCollage(name: string): boolean {
 // delete asks in a pill where the menu was; a press anywhere else or escape
 // closes it with nothing done
 const confirming = ref(false);
+// stays mounted until the delete settles: an unmounted component cannot emit
+const deleting = ref(false);
 
 // window-level listener so clicking anywhere (stage included) dismisses
-const dismiss = () => emit("close");
+// ignored mid-delete: closing would unmount us before deleted is emitted
+const dismiss = () => {
+  if (!deleting.value) emit("close");
+};
 let offEscape: (() => void) | null = null;
 onMounted(() => {
   window.addEventListener("pointerdown", dismiss);
@@ -66,8 +71,6 @@ function onRename() {
   emit("close");
 }
 
-// stays mounted until the delete settles: an unmounted component cannot emit
-const deleting = ref(false);
 async function remove() {
   const path = props.path;
   deleting.value = true;
