@@ -24,6 +24,7 @@ export interface Settings {
     homeFolder: string | null;
     confirmDelete: boolean;
     openPinFirst: boolean;
+    purpleFolders: boolean;
   };
   video: {
     defaultSpeed: number; // member of SPEEDS
@@ -56,6 +57,7 @@ export const DEFAULTS: Settings = {
     homeFolder: null,
     confirmDelete: true,
     openPinFirst: false,
+    purpleFolders: false,
   },
   video: {
     defaultSpeed: 1,
@@ -122,6 +124,7 @@ function apply(saved: unknown) {
   if (typeof g.homeFolder === "string" && g.homeFolder !== "") settings.general.homeFolder = g.homeFolder;
   if (isBool(g.confirmDelete)) settings.general.confirmDelete = g.confirmDelete;
   if (isBool(g.openPinFirst)) settings.general.openPinFirst = g.openPinFirst;
+  if (isBool(g.purpleFolders)) settings.general.purpleFolders = g.purpleFolders;
   if (typeof v.defaultSpeed === "number" && SPEEDS.includes(v.defaultSpeed)) {
     settings.video.defaultSpeed = v.defaultSpeed;
   }

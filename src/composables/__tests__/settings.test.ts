@@ -130,6 +130,7 @@ describe("settings store", () => {
       homeFolder: null,
       confirmDelete: true,
       openPinFirst: false,
+      purpleFolders: false,
     });
   });
 
@@ -183,11 +184,12 @@ describe("settings store", () => {
     localStorage.setItem(
       KEY,
       JSON.stringify({
-        general: { wrapAround: true, showHidden: "yes", launch: "file", confirmDelete: 0, openPinFirst: true },
+        general: { wrapAround: true, showHidden: "yes", launch: "file", confirmDelete: 0, openPinFirst: true, purpleFolders: "yes" },
       }),
     );
     loadSettings();
     expect(settings.general.openPinFirst).toBe(true);
+    expect(settings.general.purpleFolders).toBe(false);
     expect(settings.general.wrapAround).toBe(true);
     expect(settings.general.showHidden).toBe(false);
     expect(settings.general.launch).toBe("file");

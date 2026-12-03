@@ -33,6 +33,7 @@ describe("GeneralSettings", () => {
       "At launch, show",
       "Home folder",
       "Open the first file when opening a pin",
+      "Purple folder tiles",
       "Confirm before moving to the Recycle Bin",
     ]);
   });
@@ -91,18 +92,21 @@ describe("GeneralSettings", () => {
   it("the toggles write the draft, not the store", async () => {
     const w = mount(GeneralSettings);
     const switches = w.findAll("[role=switch]");
-    expect(switches).toHaveLength(6);
+    expect(switches).toHaveLength(7);
     await switches[2].trigger("click");
     await switches[3].trigger("click");
     await switches[4].trigger("click");
     await switches[5].trigger("click");
+    await switches[6].trigger("click");
     expect(draft.general.wrapAround).toBe(true);
     expect(draft.general.showHidden).toBe(true);
     expect(draft.general.openPinFirst).toBe(true);
+    expect(draft.general.purpleFolders).toBe(true);
     expect(draft.general.confirmDelete).toBe(false);
     expect(settings.general.wrapAround).toBe(false);
     expect(settings.general.showHidden).toBe(false);
     expect(settings.general.openPinFirst).toBe(false);
+    expect(settings.general.purpleFolders).toBe(false);
     expect(settings.general.confirmDelete).toBe(true);
   });
 });

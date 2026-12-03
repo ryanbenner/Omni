@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { tileLabel } from "../composables/pathUtils";
 import type { ThumbResult } from "../composables/thumbnails";
+import { settings } from "../composables/settings";
 import type { MediaKind } from "../types";
 
 const props = defineProps<{
@@ -102,7 +103,7 @@ watch(
       <div v-else class="tile-label" :title="name">{{ label.stem }}<span class="ext">{{ label.ext }}</span></div>
     </template>
     <template v-else>
-      <div class="cover">
+      <div class="cover" :class="{ purple: kind === 'folder' && settings.general.purpleFolders }">
         <div v-if="kind === 'folder'" class="tab" />
         <div class="pic" :class="{ shaded: pic && count, tabbed: kind === 'folder' }">
           <img v-if="pic" :src="pic.src" alt="" decoding="async" draggable="false" @error="broken = true" />
@@ -134,8 +135,7 @@ watch(
   outline: 1px solid #ffffff12;
   display: grid;
   place-items: center;
-}
-.thumb img,
+}.thumb img,
 .pic img {
   position: absolute;
   inset: 0;
@@ -192,6 +192,13 @@ watch(
 }
 .pic.tabbed {
   border-radius: 0 7px 7px 7px;
+  outline-color: var(--color-neutral-800);
+}
+.cover.purple .tab {
+  background: var(--color-accent);
+}
+.cover.purple .pic.tabbed {
+  outline-color: var(--color-accent);
 }
 /* keeps the count chip readable over bright covers */
 .pic.shaded::after {
