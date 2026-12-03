@@ -42,7 +42,9 @@ pub fn lookup(dir: &Path, key: &str) -> Cached {
     Cached::Miss
 }
 
-pub fn parse_duration(stderr: &str) -> Option<f64> {
+// takes the raw bytes: decoding chunk by chunk could split a timestamp
+pub fn parse_duration(stderr: &[u8]) -> Option<f64> {
+    let stderr = String::from_utf8_lossy(stderr);
     let rest = &stderr[stderr.find("Duration:")? + "Duration:".len()..];
     let stamp = rest.split(',').next()?.trim();
     let mut parts = stamp.split(':');
@@ -52,8 +54,18 @@ pub fn parse_duration(stderr: &str) -> Option<f64> {
     Some(h * 3600.0 + m * 60.0 + s)
 }
 
+// a still image has no frame at 1 s, so seeking would only force a second run
+pub fn first_seek(path: &str) -> Option<f64> {
+    match crate::scan::kind_for(Path::new(path)) {
+        Some("image") => None,
+        _ => Some(1.0),
+    }
+}
+
 pub fn ffmpeg_args(input: &str, seek: Option<f64>) -> Vec<String> {
-    let mut a = vec!["-hide_banner".to_string()];
+    // options are positional: the first -threads limits the decoder, the
+    // second the encoder
+    let mut a = ["-hide_banner", "-threads", "1"].map(String::from).to_vec();
     if let Some(s) = seek {
         a.extend(["-ss".to_string(), format!("{s:.3}")]);
     }
@@ -146,8 +158,8 @@ fn lower_priority(pid: u32) {
     }
 }
 
-// returns (jpeg bytes, stderr)
-async fn run_ffmpeg(app: &AppHandle, input: &str, seek: Option<f64>) -> Result<(Vec<u8>, String), String> {
+// returns (jpeg bytes, stderr bytes)
+async fn run_ffmpeg(app: &AppHandle, input: &str, seek: Option<f64>) -> Result<(Vec<u8>, Vec<u8>), String> {
     let (mut rx, child) = app
         .shell()
         .sidecar("ffmpeg")
@@ -161,14 +173,11 @@ async fn run_ffmpeg(app: &AppHandle, input: &str, seek: Option<f64>) -> Result<(
     #[cfg(not(windows))]
     let _ = &child;
     let mut out: Vec<u8> = Vec::new();
-    let mut err = String::new();
+    let mut err: Vec<u8> = Vec::new();
     while let Some(event) = rx.recv().await {
         match event {
             CommandEvent::Stdout(chunk) => out.extend_from_slice(&chunk),
-            CommandEvent::Stderr(chunk) => {
-                err.push_str(&String::from_utf8_lossy(&chunk));
-                err.push('\n');
-            }
+            CommandEvent::Stderr(chunk) => err.extend_from_slice(&chunk),
             _ => {}
         }
     }
@@ -187,8 +196,9 @@ pub async fn thumbnail(app: AppHandle, path: String, size: u64, mtime: u64) -> R
         Cached::Failed => return Ok(None),
         Cached::Miss => {}
     }
-    let (mut out, mut err) = run_ffmpeg(&app, &path, Some(1.0)).await?;
-    if out.is_empty() {
+    let seek = first_seek(&path);
+    let (mut out, mut err) = run_ffmpeg(&app, &path, seek).await?;
+    if out.is_empty() && seek.is_some() {
         (out, err) = run_ffmpeg(&app, &path, None).await?;
     }
     if out.is_empty() {
@@ -225,9 +235,28 @@ mod tests {
 
     #[test]
     fn parse_duration_reads_ffmpeg_header() {
-        assert_eq!(parse_duration("  Duration: 00:01:02.50, start: 0.000000"), Some(62.5));
-        assert_eq!(parse_duration("Duration: N/A"), None);
-        assert_eq!(parse_duration(""), None);
+        assert_eq!(parse_duration(b"  Duration: 00:01:02.50, start: 0.000000"), Some(62.5));
+        assert_eq!(parse_duration(b"Duration: N/A"), None);
+        assert_eq!(parse_duration(b""), None);
+    }
+
+    #[test]
+    fn parse_duration_reads_a_header_split_across_stderr_chunks() {
+        // raw output hands stderr over in arbitrary pieces, as run_ffmpeg collects them
+        let mut err: Vec<u8> = Vec::new();
+        for chunk in [&b"caf\xc3"[..], b"\xa9  Duration: 00:0", b"1:02.50, start: 0.0"] {
+            err.extend_from_slice(chunk);
+        }
+        assert_eq!(parse_duration(&err), Some(62.5));
+    }
+
+    #[test]
+    fn first_seek_skips_the_seek_for_pictures() {
+        assert_eq!(first_seek("C:/v/a.mp4"), Some(1.0));
+        assert_eq!(first_seek("C:/v/a.MKV"), Some(1.0));
+        assert_eq!(first_seek("C:/v/shot.png"), None);
+        assert_eq!(first_seek("C:/v/shot.JPG"), None);
+        assert_eq!(first_seek("C:/v/anim.gif"), None);
     }
 
     #[test]
@@ -236,6 +265,11 @@ mod tests {
         let ss = a.iter().position(|x| x == "-ss").unwrap();
         let i = a.iter().position(|x| x == "-i").unwrap();
         assert!(ss < i);
+        // one -threads before -i limits the decoder, one after it the encoder
+        let t: Vec<usize> = a.iter().enumerate().filter(|(_, x)| *x == "-threads").map(|(n, _)| n).collect();
+        assert_eq!(t.len(), 2);
+        assert!(t[0] < i && t[1] > i);
+        assert!(t.iter().all(|&n| a[n + 1] == "1"));
         assert!(a.contains(&"scale=320:-2".to_string()));
         assert_eq!(a.last().unwrap(), "pipe:1");
         assert!(!ffmpeg_args("in.mp4", None).contains(&"-ss".to_string()));
