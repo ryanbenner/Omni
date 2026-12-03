@@ -1,6 +1,5 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { readFile } from "@tauri-apps/plugin-fs";
-import { openPdf } from "./pdfDocument";
 import type { MediaItem } from "../types";
 
 export interface ThumbResult {
@@ -22,6 +21,8 @@ let pending: Job[] = [];
 let running = 0;
 
 async function renderPdf(path: string): Promise<ThumbResult | null> {
+  // lazy so pdf.js stays out of the startup chunk
+  const { openPdf } = await import("./pdfDocument");
   const handle = await openPdf(await readFile(path));
   try {
     const size = await handle.pageSize(1);
