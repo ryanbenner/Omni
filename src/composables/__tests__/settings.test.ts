@@ -131,7 +131,17 @@ describe("settings store", () => {
       confirmDelete: true,
       openPinFirst: false,
       purpleFolders: false,
+      sortBy: "az",
     });
+  });
+
+  it("sort order loads a saved choice and falls back to a-z on anything else", () => {
+    localStorage.setItem(KEY, JSON.stringify({ general: { sortBy: "recent" } }));
+    loadSettings();
+    expect(settings.general.sortBy).toBe("recent");
+    localStorage.setItem(KEY, JSON.stringify({ general: { sortBy: "size" } }));
+    loadSettings();
+    expect(settings.general.sortBy).toBe("az");
   });
 
   it("video gains skip, start, loop, hold, hide and cap fields with today's defaults", () => {

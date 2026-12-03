@@ -66,6 +66,7 @@ export interface FolderSummary {
   path: string;
   count: number;
   cover: MediaItem | null;
+  latest: number | null;
 }
 
 export interface Pin {

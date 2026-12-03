@@ -4,6 +4,7 @@ import { watch as watchDir, type UnwatchFn } from "@tauri-apps/plugin-fs";
 import type { DirListing, MediaItem, ScanResult } from "../types";
 import { parentDir } from "./pathUtils";
 import { settings } from "./settings";
+import { sortFiles } from "./sortOrder";
 
 const WATCH_DEBOUNCE_MS = 600;
 
@@ -15,14 +16,25 @@ export function useMediaList() {
     () => items.value[currentIndex.value] ?? null,
   );
 
+  // every list arrives newest first from the backend; it is put in the app's
+  // order here, and the viewer stays on keepPath (or falls back to a slot)
+  function setItems(list: MediaItem[], keepPath: string | undefined, fallback: number) {
+    items.value = sortFiles(list, settings.general.sortBy);
+    const found = keepPath ? items.value.findIndex((it) => it.path === keepPath) : -1;
+    currentIndex.value = found >= 0 ? found : Math.max(0, Math.min(fallback, items.value.length - 1));
+  }
+  watch(
+    () => settings.general.sortBy,
+    () => setItems(items.value, current.value?.path, currentIndex.value),
+  );
+
   async function openFile(path: string) {
     try {
       const result = await invoke<ScanResult>("scan_media", {
         path,
         showHidden: settings.general.showHidden,
       });
-      items.value = result.items;
-      currentIndex.value = result.startIndex;
+      setItems(result.items, result.items[result.startIndex]?.path, 0);
       error.value = null;
       watchFolder(parentDir(path));
     } catch (e) {
@@ -49,8 +61,7 @@ export function useMediaList() {
       try {
         const result = await invoke<ScanResult>("scan_media", { path: curPath, showHidden });
         if (watched?.dir !== dir) return;
-        items.value = result.items;
-        currentIndex.value = result.startIndex;
+        setItems(result.items, result.items[result.startIndex]?.path, 0);
         return;
       } catch {
         // fall through to the listing
@@ -65,10 +76,7 @@ export function useMediaList() {
     if (watched?.dir !== dir) return; // user moved on during the read
     // read_dir_entries lists collages for the sidebar; they are not viewer media
     const files = listing.files.filter((it) => it.kind !== "collage");
-    const found = files.findIndex((it) => it.path === curPath);
-    items.value = files;
-    currentIndex.value =
-      found >= 0 ? found : Math.max(0, Math.min(currentIndex.value, items.value.length - 1));
+    setItems(files, curPath, currentIndex.value);
   }
 
   function watchFolder(dir: string) {
@@ -128,6 +136,8 @@ export function useMediaList() {
     if (!it) return;
     it.path = newPath;
     it.name = newName;
+    // under a-z a new name can mean a new place
+    setItems(items.value, current.value?.path, currentIndex.value);
   }
 
   // preload immediate image neighbors for instant flipping; large 4k

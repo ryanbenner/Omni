@@ -5,11 +5,13 @@ import { TREE_KEY } from "../composables/treeContext";
 import { cancel, cancelAll, requestThumb, type ThumbResult } from "../composables/thumbnails";
 import { renamePath } from "../composables/fileActions";
 import { settings } from "../composables/settings";
+import { sortFiles, sortFolders } from "../composables/sortOrder";
 import type { Location } from "../composables/history";
 import type { DriveInfo, FolderSummary, MediaItem } from "../types";
 import BrowseTile from "./BrowseTile.vue";
 import FileMenu from "./FileMenu.vue";
 import StageNavButton from "./StageNavButton.vue";
+import SortControl from "./SortControl.vue";
 import { keyHint } from "../composables/keymap";
 
 const props = defineProps<{
@@ -46,6 +48,12 @@ function baseName(path: string): string {
 }
 const title = computed(() => (dir.value ? baseName(dir.value) : "This PC"));
 
+// one item has no order to choose
+const sortable = computed(() => {
+  const l = listing.value;
+  return !!l && l.folders.length + l.files.length >= 2;
+});
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -60,10 +68,21 @@ const counts = computed(() => {
 
 const folderEntries = computed<Entry[]>(() => {
   if (props.location.kind === "drives") return props.drives.map((d) => ({ kind: "drive", ...d }));
-  return listing.value?.folders.map((f) => ({ kind: "folder", ...f })) ?? [];
+  const folders = listing.value?.folders ?? [];
+  const mode = settings.general.sortBy;
+  // most recent orders folders by their dates: a folder waits for its own,
+  // since showing it a-z would only move it a moment later
+  const shown = mode === "recent" ? folders.filter((f) => dated.value.has(f.path)) : folders;
+  const latest = (p: string) => summaries.value.get(p)?.latest ?? null;
+  return sortFolders(shown, mode, latest).map((f) => ({ kind: "folder", ...f }));
 });
-const fileEntries = computed<Entry[]>(
-  () => listing.value?.files.map((item) => ({ kind: "file", path: item.path, name: item.name, item })) ?? [],
+const fileEntries = computed<Entry[]>(() =>
+  sortFiles(listing.value?.files ?? [], settings.general.sortBy).map((item) => ({
+    kind: "file",
+    path: item.path,
+    name: item.name,
+    item,
+  })),
 );
 const entries = computed(() => [...folderEntries.value, ...fileEntries.value]);
 const indexOf = computed(() => new Map(entries.value.map((e, i) => [e.path, i])));
@@ -73,6 +92,8 @@ const thumbs = shallowReactive(new Map<string, ThumbResult | null>());
 const requested = new Map<string, string>(); // tile path -> the item key asked for
 const visible = new Set<string>();
 const summaries = shallowRef(new Map<string, FolderSummary>());
+// folders whose dates have been looked up, found or not, in this location
+const dated = shallowRef(new Set<string>());
 let gen = 0; // bumped per location so late results from the last one are dropped
 
 function thumbItem(e: Entry): MediaItem | null {
@@ -127,9 +148,11 @@ async function fetchSummaries() {
     });
     if (token !== summaryToken) return;
     summaries.value = new Map(list.map((s) => [s.path, s]));
+    dated.value = new Set([...dated.value, ...paths]);
     for (const p of visible) want(p);
   } catch {
-    // no summaries: folders show as plain tiles
+    // no summaries: folders show as plain tiles, undated
+    if (token === summaryToken) dated.value = new Set([...dated.value, ...paths]);
   }
 }
 
@@ -146,6 +169,7 @@ watch(
     thumbs.clear();
     requested.clear();
     summaries.value = new Map();
+    dated.value = new Set();
     focusPath.value = null;
     menu.value = null;
     renaming.value = null;
@@ -353,6 +377,7 @@ function collage() {
           :disabled="!canForward"
           @click="emit('forward'); ($event.currentTarget as HTMLElement).blur()"
         />
+        <SortControl v-if="sortable" v-model="settings.general.sortBy" />
         <button v-if="resumeName" class="resume-btn" @click="emit('resume')">Resume {{ resumeName }}</button>
       </div>
     </div>

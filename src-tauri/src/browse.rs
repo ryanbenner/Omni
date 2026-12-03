@@ -152,16 +152,19 @@ pub struct FolderSummary {
     pub path: String,
     pub count: usize,
     pub cover: Option<crate::scan::MediaItem>,
+    // newest media directly inside: most recent sorts folders by it
+    pub latest: Option<u64>,
 }
 
 fn summarize(path: &str, show_hidden: bool) -> FolderSummary {
     let files = read_visible(path, show_hidden).map(|(_, f)| f).unwrap_or_default();
     let count = files.len();
+    let latest = files.iter().map(|f| f.mtime).max();
     let cover = files
         .into_iter()
         .filter(|f| f.kind == "video" || f.kind == "image")
         .max_by_key(|f| f.mtime);
-    FolderSummary { path: path.to_string(), count, cover }
+    FolderSummary { path: path.to_string(), count, cover, latest }
 }
 
 #[tauri::command]
@@ -404,6 +407,8 @@ mod tests {
         let s = summarize(&dir.path().to_string_lossy(), false);
         assert_eq!(s.count, 3);
         assert_eq!(s.cover.unwrap().name, "b.png");
+        // the newest media of any kind dates the folder, not just the cover
+        assert_eq!(s.latest, Some(3_000_000));
     }
 
     #[test]
@@ -413,6 +418,7 @@ mod tests {
         let s = summarize(&dir.path().to_string_lossy(), false);
         assert_eq!(s.count, 0);
         assert!(s.cover.is_none());
+        assert!(s.latest.is_none());
     }
 
     #[test]
