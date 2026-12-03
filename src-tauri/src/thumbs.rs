@@ -1,0 +1,251 @@
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_shell::process::CommandEvent;
+use tauri_plugin_shell::ShellExt;
+
+pub const THUMB_WIDTH: u32 = 320;
+pub const CACHE_CAP_BYTES: u64 = 200 * 1024 * 1024;
+
+pub fn cache_key(path: &str, size: u64, mtime: u64) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in format!("{path}\0{size}\0{mtime}").bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("{h:016x}")
+}
+
+pub enum Cached {
+    Hit { jpg: PathBuf, duration: Option<f64> },
+    Failed,
+    Miss,
+}
+
+pub fn lookup(dir: &Path, key: &str) -> Cached {
+    let jpg = dir.join(format!("{key}.jpg"));
+    if jpg.is_file() {
+        // touch so eviction treats it as recently used
+        if let Ok(f) = std::fs::File::options().write(true).open(&jpg) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+        let duration = std::fs::read_to_string(dir.join(format!("{key}.meta")))
+            .ok()
+            .and_then(|s| s.trim().parse().ok());
+        return Cached::Hit { jpg, duration };
+    }
+    if dir.join(format!("{key}.fail")).is_file() {
+        return Cached::Failed;
+    }
+    Cached::Miss
+}
+
+pub fn parse_duration(stderr: &str) -> Option<f64> {
+    let rest = &stderr[stderr.find("Duration:")? + "Duration:".len()..];
+    let stamp = rest.split(',').next()?.trim();
+    let mut parts = stamp.split(':');
+    let h: f64 = parts.next()?.parse().ok()?;
+    let m: f64 = parts.next()?.parse().ok()?;
+    let s: f64 = parts.next()?.parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + s)
+}
+
+pub fn ffmpeg_args(input: &str, seek: Option<f64>) -> Vec<String> {
+    let mut a = vec!["-hide_banner".to_string()];
+    if let Some(s) = seek {
+        a.extend(["-ss".to_string(), format!("{s:.3}")]);
+    }
+    a.extend(
+        [
+            "-i", input, "-frames:v", "1",
+            "-vf", &format!("scale={THUMB_WIDTH}:-2"),
+            "-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "pipe:1",
+        ]
+        .map(String::from),
+    );
+    a
+}
+
+pub fn evict(dir: &Path, cap: u64) -> std::io::Result<u64> {
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let ours = matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("jpg" | "meta" | "fail")
+        );
+        if !ours {
+            continue;
+        }
+        let md = entry.metadata()?;
+        files.push((md.modified()?, md.len(), path));
+    }
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort_by_key(|f| f.0);
+    let mut freed = 0;
+    for (_, len, path) in files {
+        if total <= cap {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
+            freed += len;
+        }
+    }
+    Ok(freed)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Thumb {
+    pub file: String,
+    pub duration: Option<f64>,
+}
+
+#[cfg(windows)]
+fn lower_priority(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, PROCESS_SET_INFORMATION,
+    };
+    // SAFETY: plain win32 calls; the handle is closed before returning
+    unsafe {
+        let h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
+        if !h.is_null() {
+            SetPriorityClass(h, BELOW_NORMAL_PRIORITY_CLASS);
+            CloseHandle(h);
+        }
+    }
+}
+
+// returns (jpeg bytes, stderr)
+async fn run_ffmpeg(app: &AppHandle, input: &str, seek: Option<f64>) -> Result<(Vec<u8>, String), String> {
+    let (mut rx, child) = app
+        .shell()
+        .sidecar("ffmpeg")
+        .map_err(|e| e.to_string())?
+        .set_raw_out(true)
+        .args(ffmpeg_args(input, seek))
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    lower_priority(child.pid());
+    #[cfg(not(windows))]
+    let _ = &child;
+    let mut out: Vec<u8> = Vec::new();
+    let mut err = String::new();
+    while let Some(event) = rx.recv().await {
+        match event {
+            CommandEvent::Stdout(chunk) => out.extend_from_slice(&chunk),
+            CommandEvent::Stderr(chunk) => {
+                err.push_str(&String::from_utf8_lossy(&chunk));
+                err.push('\n');
+            }
+            _ => {}
+        }
+    }
+    Ok((out, err))
+}
+
+#[tauri::command]
+pub async fn thumbnail(app: AppHandle, path: String, size: u64, mtime: u64) -> Result<Option<Thumb>, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("thumbs");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let key = cache_key(&path, size, mtime);
+    match lookup(&dir, &key) {
+        Cached::Hit { jpg, duration } => {
+            return Ok(Some(Thumb { file: jpg.to_string_lossy().into_owned(), duration }));
+        }
+        Cached::Failed => return Ok(None),
+        Cached::Miss => {}
+    }
+    let (mut out, mut err) = run_ffmpeg(&app, &path, Some(1.0)).await?;
+    if out.is_empty() {
+        (out, err) = run_ffmpeg(&app, &path, None).await?;
+    }
+    if out.is_empty() {
+        let _ = std::fs::write(dir.join(format!("{key}.fail")), b"");
+        return Ok(None);
+    }
+    let jpg = dir.join(format!("{key}.jpg"));
+    let tmp = dir.join(format!("{key}.jpg.tmp"));
+    std::fs::write(&tmp, &out).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &jpg).map_err(|e| e.to_string())?;
+    let duration = parse_duration(&err);
+    if let Some(d) = duration {
+        let _ = std::fs::write(dir.join(format!("{key}.meta")), d.to_string());
+    }
+    Ok(Some(Thumb { file: jpg.to_string_lossy().into_owned(), duration }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn cache_key_is_stable_and_sensitive() {
+        let k = cache_key("C:/v/a.mp4", 100, 200);
+        assert_eq!(k.len(), 16);
+        assert!(k.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(k, cache_key("C:/v/a.mp4", 100, 200));
+        assert_ne!(k, cache_key("C:/v/a.mp4", 101, 200));
+        assert_ne!(k, cache_key("C:/v/a.mp4", 100, 201));
+        assert_eq!(k, "8e5d4a61e8dfcec5");
+    }
+
+    #[test]
+    fn parse_duration_reads_ffmpeg_header() {
+        assert_eq!(parse_duration("  Duration: 00:01:02.50, start: 0.000000"), Some(62.5));
+        assert_eq!(parse_duration("Duration: N/A"), None);
+        assert_eq!(parse_duration(""), None);
+    }
+
+    #[test]
+    fn ffmpeg_args_seek_first_then_scale() {
+        let a = ffmpeg_args("in.mp4", Some(1.0));
+        let ss = a.iter().position(|x| x == "-ss").unwrap();
+        let i = a.iter().position(|x| x == "-i").unwrap();
+        assert!(ss < i);
+        assert!(a.contains(&"scale=320:-2".to_string()));
+        assert_eq!(a.last().unwrap(), "pipe:1");
+        assert!(!ffmpeg_args("in.mp4", None).contains(&"-ss".to_string()));
+    }
+
+    #[test]
+    fn lookup_hit_failed_miss() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("k1.jpg"), b"x").unwrap();
+        fs::write(d.path().join("k1.meta"), "30.5").unwrap();
+        fs::write(d.path().join("k2.fail"), b"").unwrap();
+        match lookup(d.path(), "k1") {
+            Cached::Hit { jpg, duration } => {
+                assert_eq!(jpg, d.path().join("k1.jpg"));
+                assert_eq!(duration, Some(30.5));
+            }
+            _ => panic!("expected hit"),
+        }
+        assert!(matches!(lookup(d.path(), "k2"), Cached::Failed));
+        assert!(matches!(lookup(d.path(), "k3"), Cached::Miss));
+    }
+
+    #[test]
+    fn evict_removes_oldest_until_under_cap() {
+        let d = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        for (i, name) in ["a.jpg", "b.jpg", "c.jpg"].iter().enumerate() {
+            let p = d.path().join(name);
+            fs::write(&p, vec![0u8; 1000]).unwrap();
+            let age = Duration::from_secs(300 - 100 * i as u64);
+            fs::File::options().write(true).open(&p).unwrap().set_modified(now - age).unwrap();
+        }
+        let freed = evict(d.path(), 2000).unwrap();
+        assert_eq!(freed, 1000);
+        assert!(!d.path().join("a.jpg").exists());
+        assert!(d.path().join("b.jpg").exists());
+        assert!(d.path().join("c.jpg").exists());
+    }
+}

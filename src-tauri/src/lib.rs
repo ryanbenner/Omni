@@ -3,6 +3,7 @@ mod browse;
 mod export;
 mod probe;
 mod clean_start;
+mod thumbs;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -23,8 +24,14 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_drag::init())
         .setup(|app| {
+            use tauri::Manager;
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_cli::init())?;
+            if let Ok(cache) = app.path().app_cache_dir() {
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = thumbs::evict(&cache.join("thumbs"), thumbs::CACHE_CAP_BYTES);
+                });
+            }
             Ok(())
         })
         .manage(export::ExportState::default())
@@ -39,6 +46,7 @@ pub fn run() {
             export::export_clip,
             export::cancel_export,
             probe::probe_video,
+            thumbs::thumbnail,
             clean_start::clean_start
         ])
         .run(tauri::generate_context!())
