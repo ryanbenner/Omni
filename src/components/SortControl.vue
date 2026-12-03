@@ -1,0 +1,133 @@
+<script setup lang="ts">
+import { onUnmounted, ref, watch } from "vue";
+import { onEscape } from "../composables/dialogStack";
+import type { SortMode } from "../composables/sortOrder";
+
+const props = defineProps<{ modelValue: SortMode }>();
+const emit = defineEmits<{ "update:modelValue": [mode: SortMode] }>();
+
+const LABELS: Record<SortMode, string> = { az: "A-Z", recent: "Most Recent" };
+const other = (m: SortMode): SortMode => (m === "az" ? "recent" : "az");
+
+const open = ref(false);
+const close = () => (open.value = false);
+
+// listeners only while open: a press anywhere else or escape closes it
+let offEscape: (() => void) | null = null;
+watch(open, (on) => {
+  if (on) {
+    window.addEventListener("pointerdown", close);
+    offEscape = onEscape(close);
+  } else {
+    window.removeEventListener("pointerdown", close);
+    offEscape?.();
+    offEscape = null;
+  }
+});
+onUnmounted(close);
+
+function pick(mode: SortMode) {
+  emit("update:modelValue", mode);
+  close();
+}
+</script>
+
+<template>
+  <div class="sort-control" :class="{ open }" @pointerdown.stop>
+    <span class="sort-label">Sort By:</span>
+    <div class="sort-value-wrap">
+      <button class="sort-value" :aria-expanded="open" @click="open = !open">
+        {{ LABELS[props.modelValue] }}
+        <i class="ph caret" :class="open ? 'ph-caret-up' : 'ph-caret-down'" />
+      </button>
+      <div v-if="open" class="sort-menu">
+        <button class="sort-option" @click="pick(other(props.modelValue))">
+          {{ LABELS[other(props.modelValue)] }}
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* reads as one piece with the arrows beside it: same height, fill, border, corners */
+.sort-control {
+  --fill: #111214;
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: 24px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-neutral-900);
+  border-radius: 6px;
+  background: var(--fill);
+  font-family: var(--font-body);
+  font-size: 12px;
+  color: var(--color-neutral-400);
+}
+.sort-control.open {
+  border-bottom-right-radius: 0;
+}
+.sort-label {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  color: var(--color-neutral-500);
+  white-space: nowrap;
+}
+/* fixed width that fits the longer label, so the box never changes size */
+.sort-value-wrap {
+  position: relative;
+  width: 100px;
+  border-left: 1px solid var(--color-neutral-900);
+}
+.sort-value,
+.sort-option {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0 16px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sort-value {
+  border-radius: 0 5px 5px 0;
+}
+.sort-control.open .sort-value {
+  border-bottom-right-radius: 0;
+}
+.sort-value:hover,
+.sort-option:hover {
+  color: var(--color-accent-300);
+}
+.caret {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+}
+/* the compartment hangs straight down from the value section, over whatever
+   is below, so opening it never moves the page */
+.sort-menu {
+  position: absolute;
+  top: calc(100% + 1px);
+  left: -1px;
+  right: -1px;
+  z-index: 15;
+  height: 24px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-neutral-900);
+  border-top: none;
+  border-radius: 0 0 6px 6px;
+  background: var(--fill);
+}
+.sort-option {
+  border-radius: 0 0 5px 5px;
+}
+</style>

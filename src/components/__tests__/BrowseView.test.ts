@@ -488,3 +488,45 @@ describe("BrowseView sort order", () => {
     expect(invokeMock.mock.calls.length).toBe(calls);
   });
 });
+
+describe("BrowseView sort control", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue([]);
+    requestThumbMock.mockReset();
+    requestThumbMock.mockResolvedValue(null);
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    Element.prototype.scrollIntoView = vi.fn();
+    document.body.innerHTML = "";
+    settings.general.sortBy = "az";
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    settings.general.sortBy = "az";
+  });
+
+  it("sits beside the arrows in a folder holding two or more items", async () => {
+    const { w } = await open(FIXTURE);
+    expect(w.find(".browse-nav .sort-control").exists()).toBe(true);
+  });
+
+  it("is left out of a folder with one item and of This PC", async () => {
+    const one = await open({ folders: [], files: [FILES[0]] });
+    expect(one.w.find(".sort-control").exists()).toBe(false);
+    const pc = await open(null, {
+      location: { kind: "drives" },
+      drives: [
+        { path: "C:\\", name: "C:" },
+        { path: "D:\\", name: "D:" },
+      ],
+    });
+    expect(pc.w.find(".sort-control").exists()).toBe(false);
+  });
+
+  it("picking an order sets it app-wide", async () => {
+    const { w } = await open(FIXTURE);
+    await w.find(".sort-value").trigger("click");
+    await w.find(".sort-option").trigger("click");
+    expect(settings.general.sortBy).toBe("recent");
+  });
+});

@@ -11,6 +11,7 @@ import type { DriveInfo, FolderSummary, MediaItem } from "../types";
 import BrowseTile from "./BrowseTile.vue";
 import FileMenu from "./FileMenu.vue";
 import StageNavButton from "./StageNavButton.vue";
+import SortControl from "./SortControl.vue";
 import { keyHint } from "../composables/keymap";
 
 const props = defineProps<{
@@ -46,6 +47,12 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 const title = computed(() => (dir.value ? baseName(dir.value) : "This PC"));
+
+// one item has no order to choose
+const sortable = computed(() => {
+  const l = listing.value;
+  return !!l && l.folders.length + l.files.length >= 2;
+});
 
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -370,6 +377,7 @@ function collage() {
           :disabled="!canForward"
           @click="emit('forward'); ($event.currentTarget as HTMLElement).blur()"
         />
+        <SortControl v-if="sortable" v-model="settings.general.sortBy" />
         <button v-if="resumeName" class="resume-btn" @click="emit('resume')">Resume {{ resumeName }}</button>
       </div>
     </div>
