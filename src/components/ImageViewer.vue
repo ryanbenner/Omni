@@ -201,7 +201,7 @@ defineExpose({ handleAction });
     @pointercancel="onPointerUp"
     @contextmenu="onContextMenu"
   >
-    <button class="back-btn" title="Back to folder" @click="emit('back')">
+    <button class="back-btn" title="Back to folder" @pointerdown.stop="menu = null" @click="emit('back')">
       <i class="ph ph-arrow-left" />
     </button>
     <div v-if="failed" class="image-error">

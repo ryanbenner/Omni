@@ -44,6 +44,16 @@ describe("ImageViewer back button", () => {
     await w.find(".back-btn").trigger("click");
     expect(w.emitted("back")).toHaveLength(1);
   });
+
+  it("pressing the back button does not start a pan", async () => {
+    const w = mount(ImageViewer, { props: { item } });
+    const container = w.find(".image-viewer").element as HTMLElement;
+    container.setPointerCapture = vi.fn();
+    w.find(".back-btn").element.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    expect(container.setPointerCapture).not.toHaveBeenCalled();
+    await w.find(".back-btn").trigger("click");
+    expect(w.emitted("back")).toHaveLength(1);
+  });
 });
 
 describe("ImageViewer zoom step", () => {
