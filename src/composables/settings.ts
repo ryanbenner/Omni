@@ -1,6 +1,7 @@
 import { reactive, watch, type WatchStopHandle } from "vue";
 import { SPEEDS } from "./videoControls";
 import { defaultKeybinds, validateKeybinds, type Keybinds } from "./keybinds";
+import { SORT_MODES, type SortMode } from "./sortOrder";
 
 export type ZoomStep = "fine" | "normal" | "coarse";
 export const ZOOM_STEP_NAMES: readonly ZoomStep[] = ["fine", "normal", "coarse"];
@@ -25,6 +26,7 @@ export interface Settings {
     confirmDelete: boolean;
     openPinFirst: boolean;
     purpleFolders: boolean;
+    sortBy: SortMode;
   };
   video: {
     defaultSpeed: number; // member of SPEEDS
@@ -58,6 +60,7 @@ export const DEFAULTS: Settings = {
     confirmDelete: true,
     openPinFirst: false,
     purpleFolders: false,
+    sortBy: "az",
   },
   video: {
     defaultSpeed: 1,
@@ -125,6 +128,7 @@ function apply(saved: unknown) {
   if (isBool(g.confirmDelete)) settings.general.confirmDelete = g.confirmDelete;
   if (isBool(g.openPinFirst)) settings.general.openPinFirst = g.openPinFirst;
   if (isBool(g.purpleFolders)) settings.general.purpleFolders = g.purpleFolders;
+  if (SORT_MODES.includes(g.sortBy as SortMode)) settings.general.sortBy = g.sortBy as SortMode;
   if (typeof v.defaultSpeed === "number" && SPEEDS.includes(v.defaultSpeed)) {
     settings.video.defaultSpeed = v.defaultSpeed;
   }
