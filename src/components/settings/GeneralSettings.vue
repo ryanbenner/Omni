@@ -57,7 +57,7 @@ function openDefaultApps() {
   >
     <SettingToggle v-model="draft.general.openPinFirst" />
   </SettingRow>
-  <SettingRow label="Purple folder tiles" description="Colors each folder's tab and outline in Omni purple.">
+  <SettingRow label="Purple folder tiles" description="Colors each folder's tab and outline in purple.">
     <SettingToggle v-model="draft.general.purpleFolders" />
   </SettingRow>
   <SettingRow label="Confirm before moving to the Recycle Bin">
