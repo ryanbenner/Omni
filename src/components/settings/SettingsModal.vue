@@ -292,7 +292,7 @@ defineExpose({ requestClose });
   left: 16px;
   bottom: 16px;
 }
-/* same outline look as the empty screen's set default button, a size down */
+/* same outline look as general's Set Default button */
 .btn-defaults {
   height: 28px;
   padding: 0 12px;

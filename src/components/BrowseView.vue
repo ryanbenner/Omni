@@ -319,7 +319,7 @@ function collage() {
       <span v-if="counts" class="browse-counts">{{ counts }}</span>
       <button v-if="resumeName" class="resume-btn" @click="emit('resume')">Resume {{ resumeName }}</button>
     </div>
-    <p v-if="notice" class="browse-notice">{{ notice }}</p>
+    <p v-if="notice" class="browse-notice">{{ notice }} <slot name="notice" /></p>
     <div ref="scroller" class="browse-scroller" @keydown="onKeydown">
       <div v-if="folderEntries.length" class="grid folder-grid">
         <BrowseTile

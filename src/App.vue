@@ -5,12 +5,12 @@ import { getMatches } from "@tauri-apps/plugin-cli";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { exists } from "@tauri-apps/plugin-fs";
 import Titlebar from "./components/Titlebar.vue";
 import Viewer from "./components/Viewer.vue";
 import Sidebar from "./components/Sidebar.vue";
 import BrowseView from "./components/BrowseView.vue";
+import FirstRun from "./components/FirstRun.vue";
 import SettingsModal from "./components/settings/SettingsModal.vue";
 import { settings } from "./composables/settings";
 import { dirty as settingsDirty } from "./composables/settingsDraft";
@@ -83,9 +83,17 @@ const browseLocation = computed<Location>(() => nav.current.value ?? { kind: "dr
 const highlight = ref<string | null>(null);
 // why the file just dropped from history could not be shown
 const lostFileError = ref<string | null>(null);
+// launch had no home folder to open: unset shows the first-run prompt, missing
+// shows the drives with a way to choose again. both hold until the user goes somewhere
+const homeState = ref<"unset" | "missing" | null>(null);
+const showFirstRun = computed(() => homeState.value === "unset" && nav.current.value === null);
+const homeMissing = computed(
+  () => homeState.value === "missing" && nav.current.value === null && !collageError.value,
+);
 
 const notice = computed(() => {
   if (collageError.value) return collageError.value;
+  if (homeMissing.value) return "Home folder not found";
   const loc = browseLocation.value;
   if (loc.kind === "folder" && tree.isMissing(loc.path)) return "Folder not found";
   return lostFileError.value;
@@ -232,34 +240,64 @@ function onMouseUp(e: MouseEvent) {
   else if (e.button === 4) travel("forward");
 }
 
-async function reopenLast() {
-  const mode = settings.general.launch;
-  if (mode !== "file" && mode !== "folder") return;
-  let stored: string | null = null;
+function stored(key: string): string | null {
   try {
-    stored = localStorage.getItem(LAST_FILE_KEY);
+    return localStorage.getItem(key);
   } catch {
-    return;
+    return null; // storage unavailable: nothing saved
   }
-  if (!stored || extOf(stored) === COLLAGE_EXT) return;
-  const taken = () => userOpened || nav.current.value !== null || list.current.value !== null || collageOpen.value;
+}
+
+async function present(path: string): Promise<boolean> {
   try {
-    if (mode === "file") {
-      const there = await exists(stored);
-      if (taken()) return;
-      if (there) {
-        await goFile(stored);
+    return await exists(path);
+  } catch {
+    return false; // fs unavailable: treat as gone
+  }
+}
+
+// each check is async, so whatever the user opened meanwhile wins
+const taken = () => userOpened || nav.current.value !== null || list.current.value !== null || collageOpen.value;
+
+async function launch() {
+  const mode = settings.general.launch;
+  if (mode === "drives") return;
+  if (mode === "file") {
+    const file = stored(LAST_FILE_KEY);
+    if (file && extOf(file) !== COLLAGE_EXT) {
+      if (await present(file)) {
+        if (!taken()) await goFile(file);
+        return;
+      }
+      // the file is gone: land in its folder
+      const dir = parentDir(file);
+      if (await present(dir)) {
+        if (!taken()) await goFolder(dir);
         return;
       }
     }
-    // the file is gone or only the folder was asked for: land in the folder
-    const dir = parentDir(stored);
-    const dirThere = await exists(dir);
-    if (taken()) return;
-    if (dirThere) await goFolder(dir);
-  } catch {
-    // fs unavailable: start empty
+  } else if (mode === "folder") {
+    const dir = stored(LAST_FOLDER_KEY);
+    if (dir && (await present(dir))) {
+      if (!taken()) await goFolder(dir);
+      return;
+    }
   }
+  await launchHome();
+}
+
+async function launchHome() {
+  const home = settings.general.homeFolder;
+  const there = home !== null && (await present(home));
+  if (taken()) return;
+  if (there) await goFolder(home!);
+  else homeState.value = home === null ? "unset" : "missing";
+}
+
+async function chooseHome(path: string) {
+  homeState.value = null;
+  settings.general.homeFolder = path;
+  await goFolder(path);
 }
 // the sidebar highlights the wall's selected item while the wall is open
 const wallSelected = ref<string | null>(null);
@@ -332,7 +370,7 @@ async function openCollage(path: string) {
   } catch (e) {
     const text = `Couldn't open ${path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)}: ${e instanceof Error ? e.message : e}`;
     // the inline error only shows on the browse screen
-    if (collageOpen.value || nav.current.value?.kind === "file") await message(text, { title: "Couldn't open collage", kind: "error" });
+    if (collageOpen.value || nav.current.value?.kind === "file" || showFirstRun.value) await message(text, { title: "Couldn't open collage", kind: "error" });
     else collageError.value = text;
     return;
   }
@@ -462,7 +500,7 @@ onMounted(async () => {
   } catch {
     // cli plugin unavailable (e.g. dev on mac without args); stay on empty state
   }
-  if (!userOpened && !list.current.value && !collageOpen.value) await reopenLast();
+  if (!userOpened && !list.current.value && !collageOpen.value) await launch();
   if (!list.current.value && !collageOpen.value) checkResume();
 });
 
@@ -470,10 +508,6 @@ onUnmounted(() => {
   window.removeEventListener("mousedown", onMouseDown);
   window.removeEventListener("mouseup", onMouseUp);
 });
-
-function openDefaultApps() {
-  openUrl("ms-settings:defaultapps").catch(() => {});
-}
 
 function onClipSaved(path: string) {
   list.openFile(path);
@@ -547,28 +581,25 @@ defineExpose({ openFile, enterCollage });
           @navigate="applyApp({ type: $event === -1 ? 'prevFile' : 'nextFile' })"
           @back="travel('back')"
         />
-        <template v-else-if="nav.current.value?.kind !== 'file'">
-          <BrowseView
-            :location="browseLocation"
-            :drives="tree.roots.value"
-            :highlight="highlight"
-            :notice="notice"
-            :resume-name="resumePath && settings.general.offerResume ? resumeName() : null"
-            @open-folder="goFolder"
-            @open-file="openFile"
-            @resume="openCollage(resumePath!)"
-            @file-deleted="list.removeItem"
-            @file-renamed="list.renameItem"
-            @add-to-collage="onAddToCollage"
-          />
-          <button
-            class="settings-btn"
-            title="Choose default apps in Windows Settings"
-            @click="openDefaultApps"
-          >
-            Set Default
-          </button>
-        </template>
+        <FirstRun v-else-if="showFirstRun" @chosen="chooseHome" @drives="homeState = null" />
+        <BrowseView
+          v-else-if="nav.current.value?.kind !== 'file'"
+          :location="browseLocation"
+          :drives="tree.roots.value"
+          :highlight="highlight"
+          :notice="notice"
+          :resume-name="resumePath && settings.general.offerResume ? resumeName() : null"
+          @open-folder="goFolder"
+          @open-file="openFile"
+          @resume="openCollage(resumePath!)"
+          @file-deleted="list.removeItem"
+          @file-renamed="list.renameItem"
+          @add-to-collage="onAddToCollage"
+        >
+          <template v-if="homeMissing" #notice>
+            <FirstRun compact @chosen="chooseHome" />
+          </template>
+        </BrowseView>
       </div>
       <SettingsModal v-if="settingsOpen" ref="settingsModal" @close="settingsOpen = false" />
     </div>
@@ -595,21 +626,5 @@ defineExpose({ openFile, enterCollage });
   display: flex;
   flex-direction: column;
   background: #0a0b0c;
-}
-.settings-btn {
-  /* anchored to the stage corner, not the centered text column */
-  position: absolute;
-  right: 14px;
-  bottom: 14px;
-  background: transparent;
-  color: var(--color-accent);
-  border: 1px solid var(--color-accent);
-  border-radius: 8px;
-  padding: 0.4rem 0.9rem;
-  cursor: pointer;
-  font-family: var(--font-body);
-}
-.settings-btn:hover {
-  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 </style>
