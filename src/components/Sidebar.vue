@@ -60,6 +60,19 @@ watch(
   { immediate: true },
 );
 
+// the folder the grid shows, while no file is open: centered when the tree
+// appears with it, moved the minimum afterwards, as files are
+watch(
+  () => (props.currentPath === null ? tree.viewDir.value : null),
+  async (dir, old) => {
+    const block = old === undefined ? "center" : "nearest";
+    if (!dir) return;
+    await nextTick();
+    root.value?.querySelector(".tree-row.selected")?.scrollIntoView({ block });
+  },
+  { immediate: true },
+);
+
 // a folder to show with nothing open (reopen at launch); immediate so a
 // sidebar mounted later in the session still honors a pending folder
 watch(

@@ -507,6 +507,62 @@ describe("Sidebar reveal folder", () => {
     w.unmount();
   });
 
+  // the row each scrollIntoView call was made on, by title
+  const scrolledRows = () =>
+    vi.mocked(Element.prototype.scrollIntoView).mock.contexts.map((el) => (el as HTMLElement).getAttribute("title"));
+
+  it("navigating to a folder scrolls its row into view the minimum", async () => {
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    await tree.navigateTo("C:\\Pics\\Sub", null);
+    await flushPromises();
+    expect(w.find(".tree-row.selected").attributes("title")).toBe("Sub");
+    expect(scrolledRows()).toEqual(["Sub"]);
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    w.unmount();
+  });
+
+  it("a tree shown with a folder already in view centers it", async () => {
+    const tree = useFileTree(() => {});
+    await tree.init();
+    await tree.navigateTo("C:\\Pics", null);
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    expect(scrolledRows()).toEqual(["Pics"]);
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "center" });
+    w.unmount();
+  });
+
+  it("backing out of a file to its folder scrolls the folder row into view", async () => {
+    const tree = useFileTree(() => {});
+    await tree.init();
+    await tree.navigateTo("C:\\Pics", null);
+    const w = mount(Sidebar, {
+      props: { currentPath: "C:\\Pics\\a.jpg", currentFolder: "C:\\Pics", browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    vi.mocked(Element.prototype.scrollIntoView).mockClear();
+    await w.setProps({ currentPath: null });
+    await flushPromises();
+    expect(w.find(".tree-row.selected").attributes("title")).toBe("Pics");
+    expect(scrolledRows()).toEqual(["Pics"]);
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    w.unmount();
+  });
+
   // jsdom has no layout: place the tree's first row `hidden` px above the top edge
   function scrolledBy(w: ReturnType<typeof mount>, hidden: number) {
     (w.find(".scroll").element as HTMLElement).getBoundingClientRect = () => ({ top: 28 }) as DOMRect;
