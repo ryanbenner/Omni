@@ -63,15 +63,27 @@ function pump() {
   }
 }
 
+const keyOf = (item: MediaItem) => `${item.path}|${item.size}|${item.mtime}`;
+
 export function requestThumb(item: MediaItem): Promise<ThumbResult | null> {
   if (item.kind === "collage") return Promise.resolve(null);
-  const key = `${item.path}|${item.size}|${item.mtime}`;
+  const key = keyOf(item);
   const hit = memo.get(key);
   if (hit) return hit;
   const p = new Promise<ThumbResult | null>((resolve) => pending.push({ key, item, resolve }));
   memo.set(key, p);
   pump();
   return p;
+}
+
+// drops a job that hasn't started; one already running is left to finish
+export function cancel(item: MediaItem): void {
+  const key = keyOf(item);
+  const i = pending.findIndex((j) => j.key === key);
+  if (i < 0) return;
+  const [job] = pending.splice(i, 1);
+  memo.delete(key);
+  job.resolve(null);
 }
 
 export function cancelAll(): void {

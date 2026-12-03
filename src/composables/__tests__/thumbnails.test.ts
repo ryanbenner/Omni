@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn() }));
 vi.mock("../pdfDocument", () => ({ openPdf: vi.fn() }));
 
-import { requestThumb, cancelAll, __resetThumbsForTests } from "../thumbnails";
+import { requestThumb, cancel, cancelAll, __resetThumbsForTests } from "../thumbnails";
 import type { MediaItem } from "../../types";
 
 const vid = (n: number): MediaItem => ({ path: `C:/v/${n}.mp4`, kind: "video", name: `${n}.mp4`, mtime: 1, size: 10 }) as MediaItem;
@@ -73,6 +73,27 @@ describe("thumbnail queue", () => {
     void requestThumb(vid(2));
     await tick();
     expect(invokeMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancel drops one queued request and leaves running jobs alone", async () => {
+    const ps = [0, 1, 2, 3].map((i) => requestThumb(vid(i)));
+    await tick();
+    cancel(vid(2));
+    cancel(vid(0)); // already running, so no effect
+    expect(await ps[2]).toBeNull();
+    resolvers[0]({ file: "C:/c/0.jpg", duration: 1 });
+    expect(await ps[0]).toEqual({ src: "asset://C:/c/0.jpg", duration: 1 });
+    await tick();
+    // the freed slot went to 3, not the cancelled 2
+    expect(invokeMock).toHaveBeenCalledTimes(3);
+    expect(invokeMock.mock.calls[2][1]).toMatchObject({ path: "C:/v/3.mp4" });
+    // the memo entry is gone, so asking again queues it fresh
+    void requestThumb(vid(2));
+    await tick();
+    resolvers[1](null);
+    await tick();
+    expect(invokeMock).toHaveBeenCalledTimes(4);
+    expect(invokeMock.mock.calls[3][1]).toMatchObject({ path: "C:/v/2.mp4" });
   });
 
   it("collages resolve null without invoking", async () => {

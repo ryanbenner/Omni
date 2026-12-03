@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { TREE_KEY } from "../composables/treeContext";
-import { cancelAll, requestThumb, type ThumbResult } from "../composables/thumbnails";
+import { cancel, cancelAll, requestThumb, type ThumbResult } from "../composables/thumbnails";
 import { renamePath } from "../composables/fileActions";
 import { settings } from "../composables/settings";
 import type { Location } from "../composables/history";
@@ -89,6 +89,16 @@ function want(path: string) {
   });
 }
 
+// a tile scrolled away before its thumbnail came: drop the queued job and
+// forget the request so the tile asks again when it comes back
+function unwant(path: string) {
+  if (thumbs.has(path) || !requested.has(path)) return;
+  const i = indexOf.value.get(path);
+  const item = i === undefined ? null : thumbItem(entries.value[i]);
+  requested.delete(path);
+  if (item) cancel(item);
+}
+
 function thumbFor(e: Entry): ThumbResult | null | undefined {
   if (e.kind === "drive") return undefined;
   if (e.kind === "folder" && !summaries.value.get(e.path)?.cover) return undefined;
@@ -151,7 +161,10 @@ function onIntersect(list: IntersectionObserverEntry[]) {
     if (e.isIntersecting) {
       visible.add(path);
       want(path);
-    } else visible.delete(path);
+    } else {
+      visible.delete(path);
+      unwant(path);
+    }
   }
 }
 

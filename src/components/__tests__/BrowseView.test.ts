@@ -9,8 +9,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ message: vi.fn() }));
 const requestThumbMock = vi.fn();
 const cancelAllMock = vi.fn();
+const cancelMock = vi.fn();
 vi.mock("../../composables/thumbnails", () => ({
   requestThumb: (...args: unknown[]) => requestThumbMock(...args),
+  cancel: (...args: unknown[]) => cancelMock(...args),
   cancelAll: () => cancelAllMock(),
 }));
 
@@ -42,8 +44,15 @@ const FIXTURE: DirListing = {
 // jsdom has no IntersectionObserver: this one reports every observed tile as
 // in view unless a test narrows `inView`
 let inView: (path: string) => boolean = () => true;
+let lastObserver: FakeObserver | null = null;
 class FakeObserver {
-  constructor(private cb: IntersectionObserverCallback) {}
+  constructor(private cb: IntersectionObserverCallback) {
+    lastObserver = this;
+  }
+  // reports a tile scrolling in or out of view
+  fire(el: Element, isIntersecting: boolean) {
+    this.cb([{ target: el, isIntersecting } as unknown as IntersectionObserverEntry], this as never);
+  }
   observe(el: Element) {
     const visible = inView((el as HTMLElement).dataset.path ?? "");
     queueMicrotask(() =>
@@ -105,6 +114,7 @@ describe("BrowseView", () => {
     requestThumbMock.mockReset();
     requestThumbMock.mockResolvedValue(null);
     cancelAllMock.mockReset();
+    cancelMock.mockReset();
     inView = () => true;
     settings.general.confirmDelete = true;
     vi.stubGlobal("IntersectionObserver", FakeObserver);
@@ -232,6 +242,26 @@ describe("BrowseView", () => {
     await open({ folders: [], files: FILES });
     expect(requestThumbMock).toHaveBeenCalledTimes(1);
     expect(requestThumbMock).toHaveBeenCalledWith(FILES[1]);
+  });
+
+  it("a tile that leaves view before its thumbnail arrives drops its request", async () => {
+    requestThumbMock.mockImplementation(() => new Promise(() => {}));
+    const { w } = await open({ folders: [], files: FILES });
+    expect(requestThumbMock).toHaveBeenCalledTimes(3);
+    const el = tiles(w)[1].element;
+    lastObserver!.fire(el, false);
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+    expect(cancelMock).toHaveBeenCalledWith(FILES[1]);
+    // coming back asks again
+    lastObserver!.fire(el, true);
+    expect(requestThumbMock).toHaveBeenCalledTimes(4);
+    expect(requestThumbMock).toHaveBeenLastCalledWith(FILES[1]);
+  });
+
+  it("a tile that leaves view after its thumbnail arrived cancels nothing", async () => {
+    await open({ folders: [], files: FILES });
+    lastObserver!.fire(document.querySelectorAll(".tile")[1], false);
+    expect(cancelMock).not.toHaveBeenCalled();
   });
 
   it("fetches folder summaries once and shows the count and cover", async () => {
