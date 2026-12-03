@@ -29,6 +29,8 @@ describe("useMediaList", () => {
   beforeEach(() => {
     localStorage.clear();
     loadSettings();
+    // these tests describe the backend's own newest-first order
+    settings.general.sortBy = "recent";
     invokeMock.mockReset();
     // clone per call so tests that mutate items cannot bleed into each other
     invokeMock.mockImplementation(() => Promise.resolve(structuredClone(scanResult)));
@@ -196,6 +198,7 @@ describe("useMediaList live updates", () => {
   }
 
   beforeEach(() => {
+    settings.general.sortBy = "recent";
     invokeMock.mockReset();
     watchers.clear();
     watchMock.mockReset();
@@ -297,5 +300,68 @@ describe("useMediaList live updates", () => {
     await list.resync();
     expect(list.items.value.map((i) => i.name)).toEqual(["new.mp4", "old.png"]);
     expect(list.current.value?.name).toBe("old.png");
+  });
+});
+
+describe("useMediaList sort order", () => {
+  const watchers = new Map<string, () => void>();
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const names = (list: ReturnType<typeof useMediaList>) => list.items.value.map((i) => i.name);
+
+  beforeEach(() => {
+    localStorage.clear();
+    loadSettings();
+    invokeMock.mockReset();
+    // the backend answers newest first, whatever the app's order, starting at the asked-for file
+    invokeMock.mockImplementation((_cmd: string, args: { path: string }) => {
+      const r = structuredClone(scanResult);
+      r.startIndex = r.items.findIndex((it) => it.path === args.path);
+      return Promise.resolve(r);
+    });
+    watchers.clear();
+    watchMock.mockReset();
+    watchMock.mockImplementation((path: string, cb: () => void) => {
+      watchers.set(path, cb);
+      return Promise.resolve(() => {});
+    });
+  });
+
+  it("a-z orders the list by name and still lands on the opened file", async () => {
+    const list = useMediaList();
+    await list.openFile("/f/old.png");
+    expect(names(list)).toEqual(["mid.jpg", "new.mp4", "old.png"]);
+    expect(list.current.value?.path).toBe("/f/old.png");
+  });
+
+  it("switching the order with a file open keeps that file open", async () => {
+    const list = useMediaList();
+    await list.openFile("/f/new.mp4");
+    expect(list.currentIndex.value).toBe(1);
+    settings.general.sortBy = "recent";
+    await nextTick();
+    expect(names(list)).toEqual(["new.mp4", "mid.jpg", "old.png"]);
+    expect(list.current.value?.path).toBe("/f/new.mp4");
+    expect(list.currentIndex.value).toBe(0);
+  });
+
+  it("a rename under a-z moves the file to its new place and stays on it", async () => {
+    const list = useMediaList();
+    await list.openFile("/f/old.png");
+    list.renameItem("/f/old.png", "/f/aaa.png", "aaa.png");
+    expect(names(list)).toEqual(["aaa.png", "mid.jpg", "new.mp4"]);
+    expect(list.current.value?.path).toBe("/f/aaa.png");
+  });
+
+  it("a clip arriving mid-session lands in sorted place without moving the viewer", async () => {
+    const list = useMediaList();
+    await list.openFile("/f/mid.jpg");
+    const arrived = { path: "/f/b.mp4", kind: "video", name: "b.mp4", mtime: 999, size: 0 };
+    invokeMock.mockImplementation(() =>
+      Promise.resolve({ items: [arrived, ...structuredClone(scanResult).items], startIndex: 2 }),
+    );
+    watchers.get("/f")!();
+    await flush();
+    expect(names(list)).toEqual(["b.mp4", "mid.jpg", "new.mp4", "old.png"]);
+    expect(list.current.value?.path).toBe("/f/mid.jpg");
   });
 });
