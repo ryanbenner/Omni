@@ -429,19 +429,6 @@ describe("Sidebar reveal folder", () => {
     });
   });
 
-  it("expands the folder, scrolls it to the top and emits folderRevealed", async () => {
-    const w = mount(Sidebar, {
-      props: { currentPath: null, currentFolder: null, revealFolder: "C:\\Pics" },
-      attachTo: document.body,
-    });
-    await flushPromises();
-    expect(w.findAll(".tree-row").map((r) => r.attributes("title"))).toEqual(["C:", "Pics", "Sub", "a.jpg", "b.jpg"]);
-    expect(w.findAll(".tree-row.selected")).toHaveLength(0);
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
-    expect(w.emitted("folderRevealed")).toHaveLength(1);
-    w.unmount();
-  });
-
   it("a file opened after mounting scrolls the minimum, so a visible row stays put", async () => {
     const w = mount(Sidebar, {
       props: { currentPath: null, currentFolder: null },
@@ -511,6 +498,7 @@ describe("Sidebar reveal folder", () => {
   const scrolledRows = () =>
     vi.mocked(Element.prototype.scrollIntoView).mock.contexts.map((el) => (el as HTMLElement).getAttribute("title"));
 
+  // also the launch case: the tree mounts first, then the app navigates to the folder
   it("navigating to a folder scrolls its row into view the minimum", async () => {
     const tree = useFileTree(() => {});
     await tree.init();
@@ -738,19 +726,6 @@ describe("Sidebar reveal folder", () => {
     ]);
     // rects are all zero in jsdom, so the move is just the requested -26 offset
     expect(scrollBy).toHaveBeenLastCalledWith(0, 26);
-    w.unmount();
-  });
-
-  it("a folder set after mount is revealed too", async () => {
-    const w = mount(Sidebar, {
-      props: { currentPath: null, currentFolder: null, revealFolder: null },
-      attachTo: document.body,
-    });
-    await flushPromises();
-    await w.setProps({ revealFolder: "C:\\Pics" });
-    await flushPromises();
-    expect(w.findAll(".tree-row").map((r) => r.attributes("title"))).toEqual(["C:", "Pics", "Sub", "a.jpg", "b.jpg"]);
-    expect(w.emitted("folderRevealed")).toHaveLength(1);
     w.unmount();
   });
 });

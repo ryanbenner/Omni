@@ -15,7 +15,6 @@ import type { MediaKind, Pin } from "../types";
 const props = defineProps<{
   currentPath: string | null;
   currentFolder: string | null;
-  revealFolder?: string | null;
   // false while a collage is open: folder clicks then only expand and collapse
   browsing?: boolean;
 }>();
@@ -24,7 +23,6 @@ const emit = defineEmits<{
   fileDeleted: [path: string];
   fileRenamed: [oldPath: string, newPath: string, newName: string];
   addToCollage: [path: string];
-  folderRevealed: [];
   openFolder: [path: string];
 }>();
 
@@ -69,22 +67,6 @@ watch(
     if (!dir) return;
     await nextTick();
     root.value?.querySelector(".tree-row.selected")?.scrollIntoView({ block });
-  },
-  { immediate: true },
-);
-
-// a folder to show with nothing open (reopen at launch); immediate so a
-// sidebar mounted later in the session still honors a pending folder
-watch(
-  () => props.revealFolder,
-  async (dir) => {
-    if (!dir) return;
-    await tree.revealDir(dir);
-    await nextTick();
-    // the folder at the top, so its files read down from it
-    const i = tree.rows.value.findIndex((r) => r.path === dir);
-    if (i >= 0) root.value?.querySelectorAll(".tree-row")[i]?.scrollIntoView({ block: "start" });
-    emit("folderRevealed");
   },
   { immediate: true },
 );
