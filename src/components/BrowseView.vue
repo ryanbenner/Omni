@@ -117,7 +117,8 @@ async function fetchSummaries() {
   }
 }
 
-const focusIndex = ref(0);
+// the roving tab stop, by path so it stays on its tile when the listing shifts
+const focusPath = ref<string | null>(null);
 const menu = ref<{ x: number; y: number; path: string; name: string; kind: "file" | "folder" } | null>(null);
 const renaming = ref<{ path: string; name: string } | null>(null);
 
@@ -129,7 +130,7 @@ watch(
     thumbs.clear();
     requested.clear();
     summaries.value = new Map();
-    focusIndex.value = 0;
+    focusPath.value = null;
     menu.value = null;
     renaming.value = null;
   },
@@ -169,10 +170,18 @@ watch(entries, observeTiles, { flush: "post" });
 const highlightIndex = computed(() => (props.highlight ? indexOf.value.get(props.highlight) : undefined));
 function revealHighlight(i: number | undefined) {
   if (i === undefined) return;
-  focusIndex.value = i;
+  focusPath.value = props.highlight;
   tileEls()[i]?.scrollIntoView({ block: "nearest" });
 }
-watch(highlightIndex, revealHighlight, { flush: "post" });
+// only a new highlight, a new folder, or the tile first appearing reveals it:
+// a refresh that merely shifts its index must not pull the scroller away
+watch(
+  [() => props.highlight, dir, highlightIndex],
+  ([h, d, i], [ph, pd, pi]) => {
+    if (h !== ph || d !== pd || pi === undefined) revealHighlight(i);
+  },
+  { flush: "post" },
+);
 
 onMounted(() => {
   observer = new IntersectionObserver(onIntersect, { root: scroller.value, rootMargin: "200px" });
@@ -191,12 +200,12 @@ function open(e: Entry) {
   else emit("openFolder", e.path);
 }
 
-function onClick(e: Entry, i: number) {
-  focusIndex.value = i;
+function onClick(e: Entry) {
+  focusPath.value = e.path;
   open(e);
 }
 
-const rovingIndex = computed(() => Math.min(focusIndex.value, entries.value.length - 1));
+const rovingIndex = computed(() => (focusPath.value === null ? 0 : (indexOf.value.get(focusPath.value) ?? 0)));
 
 // tiles in the first row of the grid holding tile i
 function columnsAt(i: number): number {
@@ -212,7 +221,7 @@ function columnsAt(i: number): number {
 }
 
 function focusTile(i: number) {
-  focusIndex.value = i;
+  focusPath.value = entries.value[i].path;
   nextTick(() => tileEls()[i]?.focus());
 }
 
@@ -325,7 +334,7 @@ function collage() {
           :highlight="e.path === highlight"
           :focusable="i === rovingIndex"
           :renaming="false"
-          @click="onClick(e, i)"
+          @click="onClick(e)"
           @contextmenu="onContext($event, e)"
         />
       </div>
@@ -343,7 +352,7 @@ function collage() {
           :highlight="e.path === highlight"
           :focusable="folderEntries.length + j === rovingIndex"
           :renaming="renaming?.path === e.path"
-          @click="onClick(e, folderEntries.length + j)"
+          @click="onClick(e)"
           @contextmenu="onContext($event, e)"
           @commit-rename="commitRename"
           @cancel-rename="cancelRename"

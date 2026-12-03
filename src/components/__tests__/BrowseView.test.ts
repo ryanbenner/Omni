@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises, enableAutoUnmount } from "@vue/test-utils";
-import { ref } from "vue";
+import { ref, shallowRef } from "vue";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -55,9 +55,11 @@ class FakeObserver {
 }
 
 function fakeTree(listing: DirListing | null) {
+  const current = shallowRef(listing);
   return {
-    listing: () => listing,
-    isMissing: () => listing === null,
+    current,
+    listing: () => current.value,
+    isMissing: () => current.value === null,
     roots: ref<DriveInfo[]>([]),
     isPinned: () => false,
     addPin: vi.fn(),
@@ -156,6 +158,32 @@ describe("BrowseView", () => {
     expect(t.classes()).toContain("highlight");
     expect(tiles(w).filter((x) => x.classes().includes("highlight"))).toHaveLength(1);
     expect(t.element.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("a listing change that shifts the highlighted tile does not scroll or move focus again", async () => {
+    const { w, tree } = await open({ folders: [], files: FILES }, { highlight: FILES[2].path });
+    const scroll = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    expect(scroll).toHaveBeenCalledTimes(1);
+    (tiles(w)[0].element as HTMLElement).focus();
+    await tiles(w)[0].trigger("keydown", { key: "ArrowRight" });
+    // a file before the highlighted one goes away, so its index shifts
+    tree.current.value = { folders: [], files: [FILES[1], FILES[2]] };
+    await flushPromises();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(tiles(w)[0].element);
+    expect(tiles(w)[0].attributes("tabindex")).toBe("0");
+  });
+
+  it("reveals the highlight once it first appears and again when it changes", async () => {
+    const { w, tree } = await open(null, { highlight: FILES[2].path });
+    const scroll = Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>;
+    expect(scroll).not.toHaveBeenCalled();
+    tree.current.value = { folders: [], files: FILES };
+    await flushPromises();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await w.setProps({ highlight: FILES[0].path });
+    expect(scroll).toHaveBeenCalledTimes(2);
+    expect(scroll.mock.contexts[1]).toBe(tiles(w)[0].element);
   });
 
   it("arrow keys move focus and Enter opens", async () => {
