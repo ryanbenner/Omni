@@ -9,6 +9,8 @@ import type { Location } from "../composables/history";
 import type { DriveInfo, FolderSummary, MediaItem } from "../types";
 import BrowseTile from "./BrowseTile.vue";
 import FileMenu from "./FileMenu.vue";
+import StageNavButton from "./StageNavButton.vue";
+import { keyHint } from "../composables/keymap";
 
 const props = defineProps<{
   location: Location;
@@ -16,6 +18,8 @@ const props = defineProps<{
   highlight: string | null;
   notice: string | null;
   resumeName: string | null;
+  canBack?: boolean;
+  canForward?: boolean;
 }>();
 const emit = defineEmits<{
   openFolder: [path: string];
@@ -24,6 +28,8 @@ const emit = defineEmits<{
   fileDeleted: [path: string];
   fileRenamed: [oldPath: string, newPath: string, newName: string];
   addToCollage: [path: string];
+  back: [];
+  forward: [];
 }>();
 
 const tree = inject(TREE_KEY)!;
@@ -328,9 +334,27 @@ function collage() {
 <template>
   <div class="browse">
     <div class="browse-head">
-      <span class="browse-name">{{ title }}</span>
-      <span v-if="counts" class="browse-counts">{{ counts }}</span>
-      <button v-if="resumeName" class="resume-btn" @click="emit('resume')">Resume {{ resumeName }}</button>
+      <div class="browse-title">
+        <span class="browse-name">{{ title }}</span>
+        <span v-if="counts" class="browse-counts">{{ counts }}</span>
+      </div>
+      <div class="browse-nav">
+        <StageNavButton
+          class="back-btn"
+          icon="ph-arrow-left"
+          :title="'Back' + keyHint('back')"
+          :disabled="!canBack"
+          @click="emit('back'); ($event.currentTarget as HTMLElement).blur()"
+        />
+        <StageNavButton
+          class="forward-btn"
+          icon="ph-arrow-right"
+          :title="'Forward' + keyHint('forward')"
+          :disabled="!canForward"
+          @click="emit('forward'); ($event.currentTarget as HTMLElement).blur()"
+        />
+        <button v-if="resumeName" class="resume-btn" @click="emit('resume')">Resume {{ resumeName }}</button>
+      </div>
     </div>
     <p v-if="notice" class="browse-notice">{{ notice }} <slot name="notice" /></p>
     <div ref="scroller" class="browse-scroller" @keydown="onKeydown">
@@ -397,11 +421,26 @@ function collage() {
   display: flex;
   flex-direction: column;
 }
+/* the same corner as the player's name and back arrow, so moving between a
+   folder and a file leaves the arrow where it was */
 .browse-head {
-  padding: 12px 20px 10px;
+  padding: var(--stage-corner-top) 20px 10px var(--stage-corner-left);
+  display: flex;
+  flex-direction: column;
+  gap: var(--stage-corner-gap);
+}
+.browse-title {
+  height: var(--stage-name-line);
+  line-height: var(--stage-name-line);
   display: flex;
   align-items: baseline;
   gap: 10px;
+  white-space: nowrap;
+}
+.browse-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .browse-name {
   font-size: 14px;
@@ -413,7 +452,6 @@ function collage() {
 }
 .resume-btn {
   margin-left: auto;
-  align-self: center;
   padding: 4px 12px;
   border-radius: 7px;
   background: var(--color-accent);

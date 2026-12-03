@@ -1023,6 +1023,22 @@ describe("App navigation", () => {
     w.unmount();
   });
 
+  it("the folder view's arrows follow history and move through it", async () => {
+    const w = await mountApp();
+    await openFolder(w, "/a");
+    await openFolder(w, "/b");
+    expect(browse(w).props("canBack")).toBe(true);
+    expect(browse(w).props("canForward")).toBe(false);
+    browse(w).vm.$emit("back");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/a" });
+    expect(browse(w).props("canForward")).toBe(true);
+    browse(w).vm.$emit("forward");
+    await flushPromises();
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/b" });
+    w.unmount();
+  });
+
   it("prev/next replace the history entry", async () => {
     threePictures();
     const w = await mountApp();

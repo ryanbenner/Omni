@@ -83,6 +83,8 @@ type Props = {
   highlight: string | null;
   notice: string | null;
   resumeName: string | null;
+  canBack: boolean;
+  canForward: boolean;
 };
 
 async function open(listing: DirListing | null, p: Partial<Props> = {}) {
@@ -122,6 +124,27 @@ describe("BrowseView", () => {
     document.body.innerHTML = "";
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it("back and forward sit under the folder name and follow what history allows", async () => {
+    const { w } = await open(FIXTURE, { canBack: true, canForward: false });
+    const head = w.find(".browse-head");
+    // the name row comes first, the arrows under it
+    expect(head.element.firstElementChild!.textContent).toContain("Rocket League");
+    const back = head.find(".back-btn");
+    const forward = head.find(".forward-btn");
+    expect(back.attributes("disabled")).toBeUndefined();
+    expect(forward.attributes("disabled")).toBeDefined();
+    await back.trigger("click");
+    await forward.trigger("click");
+    expect(w.emitted("back")).toHaveLength(1);
+    expect(w.emitted("forward")).toBeUndefined();
+  });
+
+  it("both arrows are greyed out when there is nowhere to go", async () => {
+    const { w } = await open(FIXTURE);
+    expect(w.find(".back-btn").attributes("disabled")).toBeDefined();
+    expect(w.find(".forward-btn").attributes("disabled")).toBeDefined();
+  });
 
   it("shows folders first then files with counts in the header", async () => {
     const { w } = await open(FIXTURE);

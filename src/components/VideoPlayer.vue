@@ -4,6 +4,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { DirListing, MediaItem, ViewerAction } from "../types";
 import { clampTime, formatTime, SPEEDS } from "../composables/videoControls";
 import TrimBar from "./TrimBar.vue";
+import StageNavButton from "./StageNavButton.vue";
 import ExportPanel from "./ExportPanel.vue";
 import { useTrim } from "../composables/useTrim";
 import {
@@ -732,13 +733,12 @@ const progress = computed(() =>
     <div v-if="failed" class="video-error">
       <!-- always shown: there are no controls here to wake it -->
       <div class="top-left">
-        <button
+        <StageNavButton
           class="back-btn"
+          icon="ph-arrow-left"
           title="Back to folder"
           @click="emit('back'); ($event.currentTarget as HTMLElement).blur()"
-        >
-          <i class="ph ph-arrow-left" />
-        </button>
+        />
       </div>
       <p>Couldn't play {{ item.name }}.</p>
       <p v-if="failureHint" class="hint">{{ failureHint }}</p>
@@ -750,14 +750,13 @@ const progress = computed(() =>
           <span v-if="showName && note" class="name-dot">·</span>
           <span v-if="note" class="name-note">{{ note }}</span>
         </div>
-        <button
+        <StageNavButton
           class="back-btn"
           :class="{ hidden: !controlsVisible }"
+          icon="ph-arrow-left"
           title="Back to folder"
           @click="emit('back'); ($event.currentTarget as HTMLElement).blur()"
-        >
-          <i class="ph ph-arrow-left" />
-        </button>
+        />
       </div>
       <video
         ref="video"
@@ -962,41 +961,21 @@ const progress = computed(() =>
 }
 .top-left {
   position: absolute;
-  top: 8px;
-  left: 12px;
+  top: var(--stage-corner-top);
+  left: var(--stage-corner-left);
   z-index: 5;
   max-width: 60%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  pointer-events: none;
-}
-.back-btn {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 24px;
-  border-radius: 6px;
-  background: #141517b3;
-  border: 1px solid var(--color-neutral-900);
-  color: var(--color-neutral-400);
-  cursor: pointer;
-  font-size: 15px;
-  pointer-events: auto;
-  transition: opacity 0.2s;
-}
-.back-btn:hover {
-  color: var(--color-accent-300);
-  border-color: var(--color-accent-700);
-}
-.back-btn.hidden {
-  opacity: 0;
+  gap: var(--stage-corner-gap);
   pointer-events: none;
 }
 .file-name {
   max-width: 100%;
+  height: var(--stage-name-line);
   display: flex;
+  align-items: center;
   gap: 6px;
   white-space: nowrap;
   font-size: 12px;
