@@ -366,6 +366,50 @@ describe("live updates", () => {
       expect(tree.rows.value.find((r) => r.path === "C:\\a")?.open).toBe(false);
     });
 
+    // C:\s reads only when the test releases it; everything else reads at once
+    function slowS() {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+        if (cmd === "list_drives") return Promise.resolve(drives);
+        if (args?.path === "C:\\") {
+          return Promise.resolve({
+            folders: ["a", "s"].map((n) => ({ path: `C:\\${n}`, name: n })),
+            files: [],
+          });
+        }
+        if (args?.path === "C:\\s") return gate.then(() => ({ folders: [], files: [] }));
+        return Promise.resolve({ folders: [], files: [] });
+      });
+      return release;
+    }
+
+    it("a newer navigateTo wins over an older one still reading", async () => {
+      const release = slowS();
+      const tree = await setup();
+      await tree.navigateTo("C:\\a", null);
+      const stale = tree.navigateTo("C:\\s", "C:\\a");
+      await tree.navigateTo("C:\\a", "C:\\s");
+      release();
+      await stale;
+      const open = (p: string) => tree.rows.value.find((r) => r.path === p)?.open;
+      expect(tree.viewDir.value).toBe("C:\\a");
+      expect(open("C:\\a")).toBe(true);
+      expect(open("C:\\s")).toBe(false);
+    });
+
+    it("setView(null) wins over an older navigateTo still reading", async () => {
+      const release = slowS();
+      const tree = await setup();
+      await tree.toggle("C:\\"); // so the s row is listed
+      const stale = tree.navigateTo("C:\\s", null);
+      await tree.setView(null);
+      release();
+      await stale;
+      expect(tree.viewDir.value).toBeNull();
+      expect(tree.rows.value.find((r) => r.path === "C:\\s")?.open).toBe(false);
+    });
+
     it("navigateTo keeps folders opened elsewhere by hand", async () => {
       invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
         if (cmd === "list_drives") return Promise.resolve(drives);

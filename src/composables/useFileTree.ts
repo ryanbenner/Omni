@@ -139,8 +139,18 @@ export function useFileTree(openFile: (path: string) => void) {
     return missing.has(dir);
   }
 
+  // each setView/navigateTo takes a generation; one overtaken by a newer call
+  // while it awaits a read drops its result, so the tree never lands on a
+  // folder the grid has already left
+  let viewGen = 0;
+
   async function setView(dir: string | null) {
+    await applyView(dir, ++viewGen);
+  }
+
+  async function applyView(dir: string | null, gen: number) {
     if (dir && !node(dir).listing) await load(dir);
+    if (gen !== viewGen) return;
     viewDir.value = dir;
     version.value++;
   }
@@ -153,7 +163,15 @@ export function useFileTree(openFile: (path: string) => void) {
   // the tree follows the grid: opens the way to dir, closes the folders the
   // move left behind (and their insides), leaves anything else alone
   async function navigateTo(dir: string, from: string | null) {
-    await revealDir(dir);
+    const gen = ++viewGen;
+    for (const d of chain(dir)) {
+      const n = node(d);
+      if (n.open) continue;
+      await load(d);
+      if (gen !== viewGen) return;
+      n.open = true;
+    }
+    version.value++;
     if (from) {
       const keep = new Set(chain(dir));
       for (const p of chain(from)) {
@@ -163,7 +181,7 @@ export function useFileTree(openFile: (path: string) => void) {
         if (n) n.open = false;
       }
     }
-    await setView(dir);
+    await applyView(dir, gen);
   }
 
   function setCurrent(path: string | null) {
