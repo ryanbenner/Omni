@@ -27,6 +27,33 @@ describe("settings store", () => {
     expect(settings.keybinds).toEqual(defaultKeybinds());
   });
 
+  it("a save from before side-button binds gets them for unset back and forward, once", () => {
+    localStorage.setItem(KEY, JSON.stringify({ keybinds: { back: null, forward: null } }));
+    loadSettings();
+    expect(settings.keybinds.back).toBe("Mouse4");
+    expect(settings.keybinds.forward).toBe("Mouse5");
+    expect(JSON.parse(localStorage.getItem(KEY)!).keybinds.back).toBe("Mouse4");
+    // clearing back afterwards sticks
+    localStorage.setItem(KEY, JSON.stringify({ keybinds: { back: null, forward: "Mouse5" } }));
+    loadSettings();
+    expect(settings.keybinds.back).toBeNull();
+  });
+
+  it("the side-button migration keeps a back key the user chose", () => {
+    localStorage.setItem(KEY, JSON.stringify({ keybinds: { back: "Backspace", forward: null } }));
+    loadSettings();
+    expect(settings.keybinds.back).toBe("Backspace");
+    expect(settings.keybinds.forward).toBe("Mouse5");
+  });
+
+  it("the side-button migration leaves a button that already does something else", () => {
+    localStorage.setItem(KEY, JSON.stringify({ keybinds: { back: null, forward: null, mute: "Mouse4" } }));
+    loadSettings();
+    expect(settings.keybinds.mute).toBe("Mouse4");
+    expect(settings.keybinds.back).toBeNull();
+    expect(settings.keybinds.forward).toBe("Mouse5");
+  });
+
   it("starts from the defaults when nothing is saved", () => {
     loadSettings();
     expect(settings).toEqual(DEFAULTS);

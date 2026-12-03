@@ -1,6 +1,6 @@
 import { reactive, watch, type WatchStopHandle } from "vue";
 import { SPEEDS } from "./videoControls";
-import { defaultKeybinds, validateKeybinds, type Keybinds } from "./keybinds";
+import { defaultKeybinds, findConflict, validateKeybinds, type Keybinds } from "./keybinds";
 import { SORT_MODES, type SortMode } from "./sortOrder";
 
 export type ZoomStep = "fine" | "normal" | "coarse";
@@ -172,8 +172,26 @@ export function loadSettings() {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) apply(JSON.parse(raw));
+    if (localStorage.getItem(SIDE_BUTTONS_KEY) === null) {
+      if (raw) giveSideButtons();
+      localStorage.setItem(SIDE_BUTTONS_KEY, "1");
+    }
   } catch {
     // unreadable save: defaults
   }
   stopSaving = watch(settings, save, { deep: true });
+}
+
+// saves from before side buttons were binds hold back and forward unset;
+// they get the buttons once, unless a button already does something else.
+// written straight away, or the next load would see them unset again
+const SIDE_BUTTONS_KEY = "mv-side-buttons";
+function giveSideButtons() {
+  let changed = false;
+  for (const [id, key] of [["back", "Mouse4"], ["forward", "Mouse5"]] as const) {
+    if (settings.keybinds[id] !== null || findConflict(settings.keybinds, id, key)) continue;
+    settings.keybinds[id] = key;
+    changed = true;
+  }
+  if (changed) save();
 }
