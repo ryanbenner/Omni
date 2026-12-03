@@ -11,6 +11,8 @@ vi.mock("@tauri-apps/plugin-fs", () => ({ watch: () => Promise.resolve(() => {})
 import { ask } from "@tauri-apps/plugin-dialog";
 import { settings, loadSettings } from "../../composables/settings";
 import Sidebar from "../Sidebar.vue";
+import { useFileTree } from "../../composables/useFileTree";
+import { TREE_KEY } from "../../composables/treeContext";
 
 const ROW = 26;
 
@@ -693,6 +695,111 @@ describe("Sidebar reveal folder", () => {
     await flushPromises();
     expect(w.findAll(".tree-row").map((r) => r.attributes("title"))).toEqual(["C:", "Pics", "Sub", "a.jpg", "b.jpg"]);
     expect(w.emitted("folderRevealed")).toHaveLength(1);
+    w.unmount();
+  });
+});
+
+describe("Sidebar browse navigation", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    localStorage.clear();
+    document.body.innerHTML = "";
+    wire();
+    Element.prototype.scrollBy = vi.fn();
+    settings.general.openPinFirst = false;
+  });
+
+  async function mountBrowsing(browsing = true) {
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    return w;
+  }
+
+  it("a folder row click emits openFolder while browsing", async () => {
+    const w = await mountBrowsing();
+    await w.findAll(".tree-row")[0].trigger("click");
+    await flushPromises();
+    expect(w.emitted("openFolder")).toEqual([["C:\\"]]);
+    expect(w.findAll(".tree-row")).toHaveLength(1);
+    w.unmount();
+  });
+
+  it("the caret only toggles", async () => {
+    const w = await mountBrowsing();
+    await w.findAll(".tree-row")[0].find(".caret").trigger("click");
+    await flushPromises();
+    expect(w.emitted("openFolder")).toBeUndefined();
+    expect(w.findAll(".tree-row")).toHaveLength(4);
+    w.unmount();
+  });
+
+  it("while a collage is open a folder row click toggles as before", async () => {
+    const w = await mountBrowsing(false);
+    await w.findAll(".tree-row")[0].trigger("click");
+    await flushPromises();
+    expect(w.emitted("openFolder")).toBeUndefined();
+    expect(w.findAll(".tree-row")).toHaveLength(4);
+    w.unmount();
+  });
+
+  it("a pin click emits openFolder, then openFile when openPinFirst is on", async () => {
+    localStorage.setItem("mv-pins", JSON.stringify([{ path: "C:\\A", name: "A", count: 0 }]));
+    const w = await mountBrowsing();
+    await w.find(".pin-row").trigger("click");
+    await flushPromises();
+    expect(w.emitted("openFolder")).toEqual([["C:\\A"]]);
+    expect(w.emitted("openFile")).toBeUndefined();
+    w.unmount();
+
+    settings.general.openPinFirst = true;
+    invokeMock.mockImplementation((cmd: string, args?: { path?: string }) => {
+      if (cmd === "list_drives") return Promise.resolve([{ path: "C:\\", name: "C:" }]);
+      if (cmd === "read_dir_entries") {
+        if (args?.path === "C:\\") return Promise.resolve({ folders: [{ path: "C:\\A", name: "A" }], files: [] });
+        if (args?.path === "C:\\A")
+          return Promise.resolve({
+            folders: [],
+            files: [{ path: "C:\\A\\x.jpg", name: "x.jpg", mediaKind: "image", mtime: 1, size: 1 }],
+          });
+      }
+      return Promise.reject(`unexpected ${cmd}`);
+    });
+    const w2 = await mountBrowsing();
+    await w2.find(".pin-row").trigger("click");
+    await flushPromises();
+    expect(w2.emitted("openFolder")).toEqual([["C:\\A"]]);
+    expect(w2.emitted("openFile")).toEqual([["C:\\A\\x.jpg"]]);
+    settings.general.openPinFirst = false;
+    w2.unmount();
+  });
+
+  it("the pin of the viewed folder is highlighted", async () => {
+    localStorage.setItem(
+      "mv-pins",
+      JSON.stringify([
+        { path: "C:\\A", name: "A", count: 0 },
+        { path: "C:\\B", name: "B", count: 0 },
+      ]),
+    );
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: { currentPath: null, currentFolder: null, browsing: true },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const active = () => w.findAll(".pin-row").map((r) => r.classes().includes("active"));
+    expect(active()).toEqual([false, false]);
+    tree.viewDir.value = "C:\\B";
+    await flushPromises();
+    expect(active()).toEqual([false, true]);
+    await w.setProps({ currentPath: "C:\\A\\x.jpg" });
+    await flushPromises();
+    expect(active()[0]).toBe(true);
     w.unmount();
   });
 });

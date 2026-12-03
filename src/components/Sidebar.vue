@@ -16,6 +16,8 @@ const props = defineProps<{
   currentPath: string | null;
   currentFolder: string | null;
   revealFolder?: string | null;
+  // false while a collage is open: folder clicks then only expand and collapse
+  browsing?: boolean;
 }>();
 const emit = defineEmits<{
   openFile: [path: string];
@@ -23,6 +25,7 @@ const emit = defineEmits<{
   fileRenamed: [oldPath: string, newPath: string, newName: string];
   addToCollage: [path: string];
   folderRevealed: [];
+  openFolder: [path: string];
 }>();
 
 // App provides the tree so the grid and this panel share it; standalone
@@ -228,6 +231,10 @@ async function rowClick(row: TreeRow) {
     emit("openFile", row.path);
     return;
   }
+  if (props.browsing) {
+    emit("openFolder", row.path);
+    return;
+  }
   await tree.toggle(row.path);
 }
 
@@ -346,7 +353,9 @@ async function pinClick(pin: Pin) {
     dragMoved = false;
     return;
   }
-  if (!(await tree.pinClick(pin))) return;
+  const opened = await tree.pinClick(pin);
+  if (props.browsing) emit("openFolder", pin.path);
+  if (!opened) return;
   await nextTick();
   // the pin's row scrolls just out of view so it heads the breadcrumb with
   // its contents right under
@@ -507,7 +516,10 @@ async function onDeleted(path: string) {
           <div v-if="drag?.active && drag.to === i && isMove(drag)" class="drop-bar" />
           <div
             class="pin-row"
-            :class="{ dragging: drag?.active && drag.from === i }"
+            :class="{
+              dragging: drag?.active && drag.from === i,
+              active: tree.viewDir.value === p.path || (currentPath !== null && parentDir(currentPath) === p.path),
+            }"
             @pointerdown="onPinDown($event, i)"
             @click="pinClick(p)"
             @contextmenu="onPinContext($event, p)"
@@ -556,7 +568,11 @@ async function onDeleted(path: string) {
       >
         <span v-for="g in row.guides" :key="g" class="guide" />
         <template v-if="row.kind !== 'file'">
-          <i class="ph caret" :class="row.open ? 'ph-caret-down' : 'ph-caret-right'" />
+          <i
+            class="ph caret"
+            :class="row.open ? 'ph-caret-down' : 'ph-caret-right'"
+            @click.stop="tree.toggle(row.path)"
+          />
           <i
             class="ph folder-icon"
             :class="
@@ -763,6 +779,10 @@ async function onDeleted(path: string) {
 }
 .pin-row:hover {
   background: var(--color-neutral-900);
+}
+.pin-row.active {
+  background: var(--color-accent-900);
+  color: var(--color-accent-100);
 }
 .pin-row.dragging {
   opacity: 0.4;
