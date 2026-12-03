@@ -184,7 +184,10 @@ export function validateKeybinds(saved: unknown): Keybinds {
   if (typeof saved !== "object" || saved === null) return defaults;
   const src = saved as Record<string, unknown>;
   const out = Object.fromEntries(ACTIONS.map((a) => [a.id, null])) as Keybinds;
-  for (const a of ACTIONS) {
+  // actions that reach beyond their scope go last: a save from before they did
+  // may share a key with an action on the extra screen, and that action keeps it
+  const order = [...ACTIONS.filter((a) => !a.screens), ...ACTIONS.filter((a) => a.screens)];
+  for (const a of order) {
     const v = src[a.id];
     const ok =
       v === null ||

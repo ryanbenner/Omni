@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, provide, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { getMatches } from "@tauri-apps/plugin-cli";
 import { listen } from "@tauri-apps/api/event";
@@ -499,9 +499,6 @@ onMounted(async () => {
   }
   if (!userOpened && !list.current.value && !collageOpen.value) await launch();
   if (!list.current.value && !collageOpen.value) checkResume();
-});
-
-onUnmounted(() => {
 });
 
 // a deleted folder can't be shown or opened: the view steps up to its parent

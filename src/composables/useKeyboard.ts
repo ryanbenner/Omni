@@ -17,7 +17,7 @@ function isTyping(e: KeyboardEvent): boolean {
 export function useKeyboard(
   kind: () => StageKind | null,
   handler: (cmd: Command) => void,
-  // gates keydown only: keyup must still run so a held step key releases
+  // gates keydown and side buttons: keyup must still run so a held step key releases
   enabled: () => boolean = () => true,
 ) {
   // held step keys by physical key: the character can change mid-hold (shift released)
