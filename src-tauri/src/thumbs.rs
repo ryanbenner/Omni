@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use tauri::{AppHandle, Manager};
@@ -68,30 +69,55 @@ pub fn ffmpeg_args(input: &str, seek: Option<f64>) -> Vec<String> {
 }
 
 pub fn evict(dir: &Path, cap: u64) -> std::io::Result<u64> {
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    // per key: a hit only touches the jpg, so the jpg's age decides for the
+    // whole group and its meta is never evicted ahead of it or orphaned
+    struct Group {
+        age: SystemTime,
+        has_main: bool,
+        len: u64,
+        paths: Vec<PathBuf>,
+    }
+    let mut groups: HashMap<String, Group> = HashMap::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        let ours = matches!(
-            path.extension().and_then(|e| e.to_str()),
-            Some("jpg" | "meta" | "fail")
-        );
-        if !ours {
+        let ext = path.extension().and_then(|e| e.to_str());
+        if !matches!(ext, Some("jpg" | "meta" | "fail")) {
             continue;
         }
+        let is_main = ext != Some("meta");
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
+            continue;
+        };
         let md = entry.metadata()?;
-        files.push((md.modified()?, md.len(), path));
+        let mtime = md.modified()?;
+        let g = groups.entry(stem).or_insert(Group {
+            age: mtime,
+            has_main: false,
+            len: 0,
+            paths: Vec::new(),
+        });
+        if is_main || !g.has_main {
+            g.age = mtime;
+            g.has_main = g.has_main || is_main;
+        }
+        g.len += md.len();
+        g.paths.push(path);
     }
-    let mut total: u64 = files.iter().map(|f| f.1).sum();
-    files.sort_by_key(|f| f.0);
+    let mut total: u64 = groups.values().map(|g| g.len).sum();
+    let mut ordered: Vec<Group> = groups.into_values().collect();
+    ordered.sort_by_key(|g| g.age);
     let mut freed = 0;
-    for (_, len, path) in files {
+    for g in ordered {
         if total <= cap {
             break;
         }
-        if std::fs::remove_file(&path).is_ok() {
-            total -= len;
-            freed += len;
+        for path in &g.paths {
+            let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(path).is_ok() {
+                total -= len;
+                freed += len;
+            }
         }
     }
     Ok(freed)
@@ -247,5 +273,27 @@ mod tests {
         assert!(!d.path().join("a.jpg").exists());
         assert!(d.path().join("b.jpg").exists());
         assert!(d.path().join("c.jpg").exists());
+    }
+
+    #[test]
+    fn evict_works_per_key_so_meta_follows_its_jpg() {
+        let d = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let set = |name: &str, len: usize, age: u64| {
+            let p = d.path().join(name);
+            fs::write(&p, vec![0u8; len]).unwrap();
+            fs::File::options().write(true).open(&p).unwrap()
+                .set_modified(now - Duration::from_secs(age)).unwrap();
+        };
+        // hot key: fresh jpg, stale meta; cold key: old jpg and meta
+        set("hot.meta", 10, 1000);
+        set("hot.jpg", 1000, 10);
+        set("cold.meta", 10, 500);
+        set("cold.jpg", 1000, 500);
+        evict(d.path(), 1100).unwrap();
+        assert!(d.path().join("hot.jpg").exists());
+        assert!(d.path().join("hot.meta").exists());
+        assert!(!d.path().join("cold.jpg").exists());
+        assert!(!d.path().join("cold.meta").exists());
     }
 }
