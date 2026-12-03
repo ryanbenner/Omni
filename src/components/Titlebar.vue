@@ -1,8 +1,17 @@
 <script setup lang="ts">
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { keyHint } from "../composables/keymap";
 
-defineProps<{ sidebarOpen: boolean; settingsOpen?: boolean; subtitle?: string; locked?: boolean }>();
-defineEmits<{ toggleSidebar: []; toggleSettings: [] }>();
+defineProps<{
+  sidebarOpen: boolean;
+  settingsOpen?: boolean;
+  subtitle?: string;
+  locked?: boolean;
+  canBack?: boolean;
+  canForward?: boolean;
+  canHome?: boolean;
+}>();
+defineEmits<{ toggleSidebar: []; toggleSettings: []; home: []; back: []; forward: [] }>();
 
 const win = getCurrentWindow();
 </script>
@@ -32,6 +41,34 @@ const win = getCurrentWindow();
       @click="$emit('toggleSettings')"
     >
       <i class="ph ph-gear" />
+    </button>
+    <div class="tb-sep" />
+    <button
+      class="tb-icon tb-home"
+      :disabled="locked || !canHome"
+      :inert="locked || !canHome || undefined"
+      title="Home"
+      @click="$emit('home')"
+    >
+      <i class="ph ph-house" />
+    </button>
+    <button
+      class="tb-icon tb-back"
+      :disabled="locked || !canBack"
+      :inert="locked || !canBack || undefined"
+      :title="'Back' + keyHint('back')"
+      @click="$emit('back')"
+    >
+      <i class="ph ph-arrow-left" />
+    </button>
+    <button
+      class="tb-icon tb-forward"
+      :disabled="locked || !canForward"
+      :inert="locked || !canForward || undefined"
+      :title="'Forward' + keyHint('forward')"
+      @click="$emit('forward')"
+    >
+      <i class="ph ph-arrow-right" />
     </button>
     <div class="tb-spacer" data-tauri-drag-region />
     <div class="tb-controls">
@@ -95,7 +132,17 @@ const win = getCurrentWindow();
   /* the two tree/settings buttons sit closer than the brand does */
   margin-left: -5px;
 }
-.tb-icon:hover,
+.tb-sep {
+  width: 1px;
+  height: 14px;
+  flex: none;
+  background: var(--color-neutral-800);
+}
+.tb-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.tb-icon:hover:not(:disabled),
 .tb-icon.active {
   background: var(--color-neutral-900);
   color: var(--color-accent-300);
