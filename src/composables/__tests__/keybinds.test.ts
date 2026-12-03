@@ -7,6 +7,7 @@ import {
   defaultKeybinds,
   findConflict,
   formatCombo,
+  mouseKey,
   validateKeybinds,
 } from "../keybinds";
 
@@ -110,13 +111,31 @@ describe("keybinds", () => {
     expect(v.trimIn).toBe("ctrl+shift+q");
   });
 
-  it("back and forward ship unbound", () => {
-    expect(defaultKeybinds().back).toBeNull();
-    expect(defaultKeybinds().forward).toBeNull();
+  it("back and forward default to the mouse side buttons", () => {
+    expect(defaultKeybinds().back).toBe("Mouse4");
+    expect(defaultKeybinds().forward).toBe("Mouse5");
   });
 
-  it("validateKeybinds keeps a user's back bind and fills null for old saves", () => {
-    expect(validateKeybinds({}).back).toBeNull();
+  it("validateKeybinds keeps a user's back bind and fills the default when it is missing", () => {
+    expect(validateKeybinds({}).back).toBe("Mouse4");
     expect(validateKeybinds({ back: "Backspace" }).back).toBe("Backspace");
+    expect(validateKeybinds({ back: null }).back).toBeNull();
+  });
+
+  it("side buttons 3 and 4 are Mouse4 and Mouse5; other buttons are not binds", () => {
+    expect(mouseKey(3)).toBe("Mouse4");
+    expect(mouseKey(4)).toBe("Mouse5");
+    for (const b of [0, 1, 2, 5]) expect(mouseKey(b)).toBeNull();
+  });
+
+  it("side buttons read as Mouse 4 / Mouse 5, with modifiers", () => {
+    expect(formatCombo("Mouse4")).toBe("Mouse 4");
+    expect(formatCombo("ctrl+shift+Mouse5")).toBe("Ctrl+Shift+Mouse 5");
+  });
+
+  it("a side button combo survives validation on any action", () => {
+    const v = validateKeybinds({ back: "Backspace", forward: null, mute: "shift+Mouse5", trimIn: "Mouse4" });
+    expect(v.mute).toBe("shift+Mouse5");
+    expect(v.trimIn).toBe("Mouse4");
   });
 });

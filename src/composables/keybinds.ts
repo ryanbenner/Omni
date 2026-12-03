@@ -15,8 +15,8 @@ export interface ActionDef {
 export const ACTIONS: readonly ActionDef[] = [
   { id: "prevFile", scope: "general", label: "Previous file", default: "ArrowLeft" },
   { id: "nextFile", scope: "general", label: "Next file", default: "ArrowRight" },
-  { id: "back", scope: "general", label: "Back", default: null },
-  { id: "forward", scope: "general", label: "Forward", default: null },
+  { id: "back", scope: "general", label: "Back", default: "Mouse4" },
+  { id: "forward", scope: "general", label: "Forward", default: "Mouse5" },
   { id: "playPause", scope: "video", label: "Play / pause", default: "Space" },
   { id: "seekBack", scope: "video", label: "Seek back", default: "q" },
   { id: "seekForward", scope: "video", label: "Seek forward", default: "e" },
@@ -94,6 +94,11 @@ export function comboFromEvent(e: {
   );
 }
 
+// the side buttons bind like keys: button 3 is the back button, 4 forward
+export function mouseKey(button: number): string | null {
+  return button === 3 ? "Mouse4" : button === 4 ? "Mouse5" : null;
+}
+
 // the key part may itself be "+", so peel modifiers off the front only
 function splitCombo(combo: string): { mods: string; key: string } {
   const mods = /^(?:ctrl\+)?(?:alt\+)?(?:shift\+)?/.exec(combo)![0];
@@ -108,6 +113,8 @@ const KEY_LABELS: Record<string, string> = {
   PageUp: "PgUp",
   PageDown: "PgDn",
   Escape: "Esc",
+  Mouse4: "Mouse 4",
+  Mouse5: "Mouse 5",
 };
 
 export function formatCombo(combo: string): string {
