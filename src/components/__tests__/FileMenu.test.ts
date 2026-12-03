@@ -1,0 +1,79 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mount, flushPromises } from "@vue/test-utils";
+
+const invokeMock = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ message: vi.fn() }));
+
+import { settings, loadSettings } from "../../composables/settings";
+import FileMenu from "../FileMenu.vue";
+
+type Props = { name: string; kind: "file" | "folder"; pinned: boolean };
+
+function open(p: Partial<Props> = {}) {
+  return mount(FileMenu, {
+    props: { x: 10, y: 20, path: "C:\dir\a.png", name: "a.png", kind: "file", pinned: false, ...p },
+  });
+}
+const labels = (w: ReturnType<typeof open>) => w.findAll(".menu-item").map((m) => m.text());
+const item = (w: ReturnType<typeof open>, text: string) =>
+  w.findAll(".menu-item").find((m) => m.text().startsWith(text))!;
+
+describe("FileMenu", () => {
+  beforeEach(async () => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue(undefined);
+    await loadSettings();
+    settings.general.confirmDelete = true;
+  });
+
+  it("file menu lists collage only for collage-able pictures", () => {
+    expect(labels(open({ name: "a.png" }))).toContain("Collage");
+    expect(labels(open({ name: "a.mp4" }))).not.toContain("Collage");
+  });
+
+  it("folder menu shows pin or unpin from the pinned prop", () => {
+    expect(labels(open({ kind: "folder", pinned: false }))).toContain("Pin folder");
+    expect(labels(open({ kind: "folder", pinned: true }))).toContain("Unpin folder");
+  });
+
+  it("delete asks first when confirmDelete is on and emits deleted after yes", async () => {
+    const w = open();
+    await item(w, "Delete").trigger("click");
+    expect(w.find(".confirm-pop").text()).toContain("Are you sure?");
+    expect(invokeMock).not.toHaveBeenCalledWith("delete_file", expect.anything());
+    await w.find(".confirm-pop .btn-yes").trigger("click");
+    await flushPromises();
+    expect(invokeMock).toHaveBeenCalledWith("delete_file", { path: "C:\dir\a.png" });
+    expect(w.emitted("deleted")).toEqual([["C:\dir\a.png"]]);
+    expect(w.emitted("close")).toBeTruthy();
+  });
+
+  it("delete without confirmation deletes immediately", async () => {
+    settings.general.confirmDelete = false;
+    const w = open();
+    await item(w, "Delete").trigger("click");
+    await flushPromises();
+    expect(w.find(".confirm-pop").exists()).toBe(false);
+    expect(invokeMock).toHaveBeenCalledWith("delete_file", { path: "C:\dir\a.png" });
+    expect(w.emitted("deleted")).toEqual([["C:\dir\a.png"]]);
+  });
+
+  it("rename emits rename and closes", async () => {
+    const w = open();
+    await item(w, "Rename").trigger("click");
+    expect(w.emitted("rename")).toHaveLength(1);
+    expect(w.emitted("close")).toBeTruthy();
+  });
+
+  it("closes on outside pointerdown and Escape", async () => {
+    const w = open();
+    window.dispatchEvent(new Event("pointerdown"));
+    expect(w.emitted("close")).toHaveLength(1);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(w.emitted("close")).toHaveLength(2);
+    w.unmount();
+  });
+});

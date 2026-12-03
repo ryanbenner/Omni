@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import { useFileTree, type TreeRow } from "../composables/useFileTree";
 import { TREE_KEY } from "../composables/treeContext";
 import { settings } from "../composables/settings";
-import { onEscape } from "../composables/dialogStack";
 import { parentDir } from "../composables/pathUtils";
-import { extOf } from "../composables/useImageSave";
+import { renamePath } from "../composables/fileActions";
+import FileMenu from "./FileMenu.vue";
 import { filePreview, videoThumbnail } from "../composables/dragPreview";
 import type { MediaKind, Pin } from "../types";
 
@@ -78,41 +78,26 @@ const menu = ref<{
   y: number;
   path: string;
   name: string;
-  kind: string;
+  kind: "file" | "folder";
 } | null>(null);
 
 function closeMenu() {
   menu.value = null;
 }
 
-// the wall decodes through the browser, which cannot read heic on windows
-const COLLAGE_EXTS = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
-function canCollage(name: string): boolean {
-  return COLLAGE_EXTS.includes(extOf(name));
-}
-
 function collageFromMenu() {
   const m = menu.value;
   if (!m) return;
   emit("addToCollage", m.path);
-  menu.value = null;
 }
-
-watch(menu, (m) => {
-  // window-level listener so clicking anywhere (stage included) dismisses
-  if (m) window.addEventListener("pointerdown", closeMenu);
-  else window.removeEventListener("pointerdown", closeMenu);
-});
 
 // catches what the fs watcher misses (network volumes, sleep)
 const onFocus = () => tree.resync();
 onMounted(() => window.addEventListener("focus", onFocus));
 
 onUnmounted(() => {
-  window.removeEventListener("pointerdown", closeMenu);
   window.removeEventListener("focus", onFocus);
   endPinDrag();
-  closeConfirm();
 });
 
 const ROW_H = 26;
@@ -246,7 +231,7 @@ async function rowClick(row: TreeRow) {
   await tree.toggle(row.path);
 }
 
-function onRowContext(e: MouseEvent, row: { kind: string; path: string; name: string }) {
+function onRowContext(e: MouseEvent, row: { kind: "drive" | "folder" | "file"; path: string; name: string }) {
   if (row.kind === "drive") return;
   e.preventDefault();
   menu.value = { x: e.clientX, y: e.clientY, path: row.path, name: row.name, kind: row.kind };
@@ -466,7 +451,6 @@ const renaming = ref<{ path: string; name: string; draft: string } | null>(null)
 
 function startRename() {
   const m = menu.value;
-  menu.value = null;
   if (!m) return;
   renaming.value = { path: m.path, name: m.name, draft: m.name };
   nextTick(() => {
@@ -488,13 +472,10 @@ async function commitRename() {
   if (!r) return;
   const newName = r.draft.trim();
   if (!newName || newName === r.name) return;
-  try {
-    const newPath = await invoke<string>("rename_file", { path: r.path, newName });
-    await tree.refresh(parentDir(r.path));
-    emit("fileRenamed", r.path, newPath, newName);
-  } catch (e) {
-    await message(String(e), { title: "Rename failed", kind: "error" });
-  }
+  const newPath = await renamePath(r.path, newName);
+  if (newPath === null) return;
+  await tree.refresh(parentDir(r.path));
+  emit("fileRenamed", r.path, newPath, newName);
 }
 
 // the app calls this after deleting the open file from the player controls
@@ -507,66 +488,9 @@ function reloadOpen() {
 }
 defineExpose({ refreshDir, reloadOpen });
 
-async function copyToClipboard() {
-  const m = menu.value;
-  menu.value = null;
-  if (!m) return;
-  try {
-    await invoke("copy_file_to_clipboard", { path: m.path });
-  } catch (e) {
-    await message(String(e), { title: "Copy failed", kind: "error" });
-  }
-}
-
-async function copyPath() {
-  const m = menu.value;
-  menu.value = null;
-  if (!m) return;
-  try {
-    await navigator.clipboard.writeText(m.path);
-  } catch (e) {
-    await message(String(e), { title: "Copy failed", kind: "error" });
-  }
-}
-
-// delete asks in a pill where the menu was; a press anywhere else or escape
-// closes it with nothing done
-const confirm = ref<{ path: string; left: number; top: number } | null>(null);
-let offConfirmEscape: (() => void) | null = null;
-function closeConfirm() {
-  confirm.value = null;
-  window.removeEventListener("pointerdown", closeConfirm);
-  offConfirmEscape?.();
-  offConfirmEscape = null;
-}
-
-function deleteFromMenu() {
-  const m = menu.value;
-  menu.value = null;
-  if (!m) return;
-  if (!settings.general.confirmDelete) {
-    deleteFile(m.path);
-    return;
-  }
-  confirm.value = { path: m.path, left: m.x, top: m.y };
-  window.addEventListener("pointerdown", closeConfirm);
-  offConfirmEscape = onEscape(closeConfirm);
-}
-
-function confirmDelete() {
-  const path = confirm.value?.path;
-  closeConfirm();
-  if (path) deleteFile(path);
-}
-
-async function deleteFile(path: string) {
-  try {
-    await invoke("delete_file", { path });
-    await tree.refresh(parentDir(path));
-    emit("fileDeleted", path);
-  } catch (e) {
-    await message(String(e), { title: "Delete failed", kind: "error" });
-  }
+async function onDeleted(path: string) {
+  await tree.refresh(parentDir(path));
+  emit("fileDeleted", path);
 }
 </script>
 
@@ -691,55 +615,20 @@ async function deleteFile(path: string) {
       <span class="footer-path">{{ currentFolder ?? "No file open" }}</span>
     </div>
 
-    <div
+    <FileMenu
       v-if="menu"
-      class="context-menu"
-      :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
-      @pointerdown.stop
-    >
-      <template v-if="menu.kind === 'folder'">
-        <button class="menu-item" @click="togglePinFromMenu">
-          <i class="ph ph-push-pin" />
-          {{ tree.isPinned(menu.path) ? "Unpin folder" : "Pin folder" }}
-        </button>
-        <button class="menu-item" @click="copyPath">
-          <i class="ph ph-path" />
-          Copy path
-        </button>
-      </template>
-      <template v-else>
-        <button v-if="canCollage(menu.name)" class="menu-item" @click="collageFromMenu">
-          <i class="ph ph-images" />
-          Collage
-        </button>
-        <button class="menu-item" @click="copyToClipboard">
-          <i class="ph ph-copy" />
-          Copy to clipboard
-        </button>
-        <button class="menu-item" @click="copyPath">
-          <i class="ph ph-path" />
-          Copy path
-        </button>
-        <button class="menu-item" @click="startRename">
-          <i class="ph ph-pencil-simple" />
-          Rename
-        </button>
-        <button class="menu-item" @click="deleteFromMenu">
-          <i class="ph ph-trash" />
-          Delete
-        </button>
-      </template>
-    </div>
-    <div
-      v-if="confirm"
-      class="confirm-pop tree-confirm"
-      :style="{ left: confirm.left + 'px', top: confirm.top + 'px' }"
-      @pointerdown.stop
-    >
-      <span class="confirm-text">Are you sure?</span>
-      <button class="btn-yes" @click="confirmDelete">Yes</button>
-      <button class="btn-no" @click="closeConfirm">No</button>
-    </div>
+      :x="menu.x"
+      :y="menu.y"
+      :path="menu.path"
+      :name="menu.name"
+      :kind="menu.kind"
+      :pinned="tree.isPinned(menu.path)"
+      @close="closeMenu"
+      @rename="startRename"
+      @deleted="onDeleted"
+      @toggle-pin="togglePinFromMenu"
+      @collage="collageFromMenu"
+    />
     <div
       v-if="drag?.active"
       class="drag-ghost"
@@ -1008,42 +897,6 @@ async function deleteFile(path: string) {
   white-space: nowrap;
   direction: rtl;
   text-align: left;
-}
-.tree-confirm {
-  position: fixed;
-  /* the shared pill sits above its trash button by bottom; this one is placed by top */
-  bottom: auto;
-  z-index: 20;
-}
-.context-menu {
-  position: fixed;
-  z-index: 20;
-  background: var(--color-surface);
-  border: 1px solid var(--color-neutral-800);
-  border-radius: 4px;
-  padding: 2px;
-  box-shadow: 0 4px 12px #0008;
-}
-.menu-item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  background: none;
-  border: none;
-  color: var(--color-text);
-  padding: 0.35rem 1rem 0.35rem 0.7rem;
-  text-align: left;
-  cursor: pointer;
-  border-radius: 3px;
-  font-size: 13px;
-}
-.menu-item i {
-  font-size: 13px;
-  color: var(--color-neutral-400);
-}
-.menu-item:hover {
-  background: var(--color-accent-900);
 }
 .rename-input {
   min-width: 0;
