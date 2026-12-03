@@ -218,9 +218,9 @@ describe("settings store", () => {
   });
 
   it("keeps a string home folder and rejects other types", () => {
-    localStorage.setItem(KEY, JSON.stringify({ general: { homeFolder: "D:\Clips" } }));
+    localStorage.setItem(KEY, JSON.stringify({ general: { homeFolder: "D:\\Clips" } }));
     loadSettings();
-    expect(settings.general.homeFolder).toBe("D:\Clips");
+    expect(settings.general.homeFolder).toBe("D:\\Clips");
     localStorage.setItem(KEY, JSON.stringify({ general: { homeFolder: 42 } }));
     loadSettings();
     expect(settings.general.homeFolder).toBeNull();

@@ -14,7 +14,7 @@ type Props = { name: string; kind: "file" | "folder"; pinned: boolean };
 
 function open(p: Partial<Props> = {}) {
   return mount(FileMenu, {
-    props: { x: 10, y: 20, path: "C:\dir\a.png", name: "a.png", kind: "file", pinned: false, ...p },
+    props: { x: 10, y: 20, path: "C:\\dir\\a.png", name: "a.png", kind: "file", pinned: false, ...p },
   });
 }
 const labels = (w: ReturnType<typeof open>) => w.findAll(".menu-item").map((m) => m.text());
@@ -46,8 +46,8 @@ describe("FileMenu", () => {
     expect(invokeMock).not.toHaveBeenCalledWith("delete_file", expect.anything());
     await w.find(".confirm-pop .btn-yes").trigger("click");
     await flushPromises();
-    expect(invokeMock).toHaveBeenCalledWith("delete_file", { path: "C:\dir\a.png" });
-    expect(w.emitted("deleted")).toEqual([["C:\dir\a.png"]]);
+    expect(invokeMock).toHaveBeenCalledWith("delete_file", { path: "C:\\dir\\a.png" });
+    expect(w.emitted("deleted")).toEqual([["C:\\dir\\a.png"]]);
     expect(w.emitted("close")).toBeTruthy();
   });
 
@@ -57,8 +57,8 @@ describe("FileMenu", () => {
     await item(w, "Delete").trigger("click");
     await flushPromises();
     expect(w.find(".confirm-pop").exists()).toBe(false);
-    expect(invokeMock).toHaveBeenCalledWith("delete_file", { path: "C:\dir\a.png" });
-    expect(w.emitted("deleted")).toEqual([["C:\dir\a.png"]]);
+    expect(invokeMock).toHaveBeenCalledWith("delete_file", { path: "C:\\dir\\a.png" });
+    expect(w.emitted("deleted")).toEqual([["C:\\dir\\a.png"]]);
   });
 
   it("rename emits rename and closes", async () => {
@@ -88,7 +88,7 @@ describe("FileMenu", () => {
     expect(w.emitted("close")).toBeUndefined();
     finish();
     await flushPromises();
-    expect(w.emitted("deleted")).toEqual([["C:\dir\a.png"]]);
+    expect(w.emitted("deleted")).toEqual([["C:\\dir\\a.png"]]);
     expect(w.emitted("close")).toHaveLength(1);
   });
 
