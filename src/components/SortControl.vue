@@ -37,12 +37,14 @@ function pick(mode: SortMode) {
     <span class="sort-label">Sort By:</span>
     <div class="sort-value-wrap">
       <button class="sort-value" :aria-expanded="open" @click="open = !open">
-        {{ LABELS[props.modelValue] }}
-        <i class="ph caret" :class="open ? 'ph-caret-up' : 'ph-caret-down'" />
+        <span class="sort-text">{{ LABELS[props.modelValue] }}</span>
+        <i class="ph caret-slot" :class="open ? 'ph-caret-up' : 'ph-caret-down'" />
       </button>
       <div v-if="open" class="sort-menu">
+        <!-- an empty slot under the caret keeps the option on the value's centre -->
         <button class="sort-option" @click="pick(other(props.modelValue))">
-          {{ LABELS[other(props.modelValue)] }}
+          <span class="sort-text">{{ LABELS[other(props.modelValue)] }}</span>
+          <span class="caret-slot" />
         </button>
       </div>
     </div>
@@ -78,22 +80,33 @@ function pick(mode: SortMode) {
 /* fixed width that fits the longer label, so the box never changes size */
 .sort-value-wrap {
   position: relative;
-  width: 100px;
+  width: 110px;
   border-left: 1px solid var(--color-neutral-900);
 }
 .sort-value,
 .sort-option {
-  position: relative;
+  display: flex;
+  align-items: center;
   width: 100%;
   height: 100%;
-  padding: 0 16px;
+  padding: 0 6px 0 8px;
   border: none;
   background: none;
   color: inherit;
   font: inherit;
-  text-align: center;
   white-space: nowrap;
   cursor: pointer;
+}
+/* the label is centred in the room left of the caret, never under it */
+.sort-text {
+  flex: 1;
+  text-align: center;
+}
+.caret-slot {
+  flex: none;
+  width: 12px;
+  font-size: 10px;
+  text-align: right;
 }
 .sort-value {
   border-radius: 0 5px 5px 0;
@@ -104,13 +117,6 @@ function pick(mode: SortMode) {
 .sort-value:hover,
 .sort-option:hover {
   color: var(--color-accent-300);
-}
-.caret {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 10px;
 }
 /* the compartment hangs straight down from the value section, over whatever
    is below, so opening it never moves the page */
