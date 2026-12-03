@@ -122,6 +122,11 @@ describe("keybinds", () => {
     expect(validateKeybinds({ back: null }).back).toBeNull();
   });
 
+  it("back and forward reach the collage, so they clash with its keys", () => {
+    expect(findConflict(defaultKeybinds(), "back", "l")).toBe("collageLock");
+    expect(findConflict(defaultKeybinds(), "collageRotate", "Mouse5")).toBe("forward");
+  });
+
   it("side buttons 3 and 4 are Mouse4 and Mouse5; other buttons are not binds", () => {
     expect(mouseKey(3)).toBe("Mouse4");
     expect(mouseKey(4)).toBe("Mouse5");

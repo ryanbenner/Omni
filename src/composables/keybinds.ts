@@ -10,13 +10,18 @@ export interface ActionDef {
   scope: Scope;
   label: string;
   default: string | null;
+  // where it applies, when not just its scope's screens
+  screens?: readonly Screen[];
 }
+
+// back and forward also leave a collage, as titlebar back does
+const NAV_SCREENS: readonly Screen[] = ["video", "image", "pdf", "browse", "collage"];
 
 export const ACTIONS: readonly ActionDef[] = [
   { id: "prevFile", scope: "general", label: "Previous file", default: "ArrowLeft" },
   { id: "nextFile", scope: "general", label: "Next file", default: "ArrowRight" },
-  { id: "back", scope: "general", label: "Back", default: "Mouse4" },
-  { id: "forward", scope: "general", label: "Forward", default: "Mouse5" },
+  { id: "back", scope: "general", label: "Back", default: "Mouse4", screens: NAV_SCREENS },
+  { id: "forward", scope: "general", label: "Forward", default: "Mouse5", screens: NAV_SCREENS },
   { id: "playPause", scope: "video", label: "Play / pause", default: "Space" },
   { id: "seekBack", scope: "video", label: "Seek back", default: "q" },
   { id: "seekForward", scope: "video", label: "Seek forward", default: "e" },
@@ -67,6 +72,10 @@ export const SCOPE_SCREENS: Record<Scope, readonly Screen[]> = {
 };
 
 const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));
+
+export function screensOf(a: ActionDef): readonly Screen[] {
+  return a.screens ?? SCOPE_SCREENS[a.scope];
+}
 const SEEK: readonly ActionId[] = ["seekBack", "seekForward"];
 const STEP: readonly ActionId[] = ["stepBack", "stepForward"];
 
@@ -141,16 +150,16 @@ function occupied(id: ActionId, combo: string): string[] {
   return [combo, mods.includes("shift+") ? combo : `${mods}shift+${key}`];
 }
 
-function sharesScreen(a: Scope, b: Scope): boolean {
-  return SCOPE_SCREENS[a].some((s) => SCOPE_SCREENS[b].includes(s));
+function sharesScreen(a: ActionDef, b: ActionDef): boolean {
+  return screensOf(a).some((s) => screensOf(b).includes(s));
 }
 
 export function findConflict(binds: Keybinds, id: ActionId, combo: string): ActionId | null {
   const mine = occupied(id, combo);
-  const scope = BY_ID.get(id)!.scope;
+  const def = BY_ID.get(id)!;
   for (const other of ACTIONS) {
     const bound = binds[other.id];
-    if (other.id === id || bound === null || !sharesScreen(scope, other.scope)) continue;
+    if (other.id === id || bound === null || !sharesScreen(def, other)) continue;
     if (occupied(other.id, bound).some((c) => mine.includes(c))) return other.id;
   }
   return null;

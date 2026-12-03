@@ -115,3 +115,68 @@ describe("useKeyboard", () => {
     w.unmount();
   });
 });
+
+describe("useKeyboard side buttons", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    loadSettings();
+  });
+  const press = (button: number, init: MouseEventInit = {}) => {
+    const d = new MouseEvent("mousedown", { button, cancelable: true, ...init });
+    window.dispatchEvent(d);
+    window.dispatchEvent(new MouseEvent("mouseup", { button, ...init }));
+    return d;
+  };
+
+  it("mouse 4 and 5 go back and forward by default, on release", () => {
+    const { w, handler } = host(() => true);
+    press(3);
+    press(4);
+    expect(handler.mock.calls).toEqual([
+      [{ target: "app", action: { type: "back" } }],
+      [{ target: "app", action: { type: "forward" } }],
+    ]);
+    w.unmount();
+  });
+
+  it("a side button runs whatever it is bound to, modifiers included", () => {
+    settings.keybinds.mute = "ctrl+Mouse5";
+    settings.keybinds.forward = null;
+    const { w, handler } = host(() => true);
+    press(4);
+    expect(handler).not.toHaveBeenCalled();
+    press(4, { ctrlKey: true });
+    expect(handler).toHaveBeenCalledWith({ target: "viewer", action: { type: "toggleMute" } });
+    w.unmount();
+  });
+
+  it("a step on a side button takes one frame and never stays held", () => {
+    settings.keybinds.back = null;
+    settings.keybinds.stepForward = "Mouse4";
+    const { w, handler } = host(() => true);
+    press(3);
+    expect(handler.mock.calls).toEqual([
+      [{ target: "viewer", action: { type: "stepStart", direction: 1 } }],
+      [stop(1)],
+    ]);
+    w.unmount();
+  });
+
+  it("while disabled nothing runs, but the webview still never navigates", () => {
+    const { w, handler } = host(() => false);
+    expect(press(3).defaultPrevented).toBe(true);
+    expect(handler).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it("an unbound side button and the other buttons do nothing", () => {
+    settings.keybinds.back = null;
+    const { w, handler } = host(() => true);
+    press(3);
+    expect(press(0).defaultPrevented).toBe(false);
+    press(1);
+    press(2);
+    expect(handler).not.toHaveBeenCalled();
+    w.unmount();
+  });
+});
