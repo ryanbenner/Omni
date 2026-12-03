@@ -239,7 +239,9 @@ async function rowClick(row: TreeRow) {
     emit("openFile", row.path);
     return;
   }
-  if (props.browsing) {
+  // while browsing a row goes to its folder; the folder already on screen has
+  // nowhere to go, so its row opens and closes it instead
+  if (props.browsing && row.path !== tree.viewDir.value) {
     emit("openFolder", row.path);
     return;
   }

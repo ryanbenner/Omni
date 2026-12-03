@@ -758,6 +758,40 @@ describe("Sidebar browse navigation", () => {
     w.unmount();
   });
 
+  it("clicking the highlighted folder's row opens and closes it", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const tree = useFileTree(() => {});
+    await tree.init();
+    const w = mount(Sidebar, {
+      props: {
+        currentPath: null,
+        currentFolder: null,
+        browsing: true,
+        // the app answers openFolder by moving the shared tree there
+        onOpenFolder: (p: string) => tree.navigateTo(p, null),
+      },
+      global: { provide: { [TREE_KEY as symbol]: tree } },
+      attachTo: document.body,
+    });
+    await flushPromises();
+    const row = () => w.findAll(".tree-row")[0];
+    // first click goes there, which opens it
+    await row().trigger("click");
+    await flushPromises();
+    expect(tree.viewDir.value).toBe("C:\\");
+    expect(row().classes()).toContain("selected");
+    expect(w.findAll(".tree-row")).toHaveLength(4);
+    // now it is the highlighted folder: the row toggles it, without going anywhere again
+    await row().trigger("click");
+    await flushPromises();
+    expect(w.findAll(".tree-row")).toHaveLength(1);
+    await row().trigger("click");
+    await flushPromises();
+    expect(w.findAll(".tree-row")).toHaveLength(4);
+    expect(w.emitted("openFolder")).toEqual([["C:\\"]]);
+    w.unmount();
+  });
+
   it("the caret only toggles", async () => {
     const w = await mountBrowsing();
     await w.findAll(".tree-row")[0].find(".caret").trigger("click");
