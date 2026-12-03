@@ -34,6 +34,13 @@ async function press(init: KeyboardEventInit) {
   return ev;
 }
 
+async function click(button: number, init: MouseEventInit = {}) {
+  const ev = new MouseEvent("mousedown", { button, bubbles: true, cancelable: true, ...init });
+  document.body.dispatchEvent(ev);
+  await nextTick();
+  return ev;
+}
+
 describe("KeybindsSettings", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -83,6 +90,47 @@ describe("KeybindsSettings", () => {
     expect(row("video", "Mute").classes()).not.toContain("listening");
     expect(chip("video", "Mute").text()).toBe("J");
     expect(w!.find(".page-footer").exists()).toBe(true);
+  });
+
+  it("a side button binds like a key, modifiers included", async () => {
+    open();
+    await row("general", "Back").trigger("click");
+    const ev = await click(4, { ctrlKey: true });
+    expect(ev.defaultPrevented).toBe(true);
+    expect(draft.keybinds.back).toBe("ctrl+Mouse5");
+    expect(chip("general", "Back").text()).toBe("Ctrl+Mouse 5");
+    expect(w!.findAll(".keybind-row.listening")).toHaveLength(0);
+  });
+
+  it("other mouse buttons don't bind and keep listening", async () => {
+    open();
+    await row("video", "Mute").trigger("click");
+    const ev = await click(0);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(row("video", "Mute").classes()).toContain("listening");
+    expect(draft.keybinds.mute).toBe("m");
+  });
+
+  it("a side button already in use asks first", async () => {
+    open();
+    await row("video", "Mute").trigger("click");
+    await click(3);
+    expect(w!.find(".dialog-body").text()).toBe(
+      "Mouse 4 is already bound to Back. Overwrite it? Back will be left with no key.",
+    );
+    await w!.find(".dialog .btn-apply").trigger("click");
+    expect(draft.keybinds.mute).toBe("Mouse4");
+    expect(draft.keybinds.back).toBeNull();
+  });
+
+  it("leaving while listening leaves no side button capture behind", async () => {
+    open();
+    await row("video", "Mute").trigger("click");
+    w!.unmount();
+    w = null;
+    const ev = await click(3);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(draft.keybinds.mute).toBe("m");
   });
 
   it("clicking another row moves listening there", async () => {

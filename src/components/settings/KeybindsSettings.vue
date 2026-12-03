@@ -10,6 +10,7 @@ import {
   comboFromEvent,
   findConflict,
   formatCombo,
+  mouseKey,
   type ActionId,
   type Scope,
 } from "../../composables/keybinds";
@@ -31,6 +32,7 @@ function listen(id: ActionId) {
   // above the modal's own handler, so escape cancels without closing settings
   offEscape = onEscape(stop);
   window.addEventListener("keydown", onKey, true);
+  window.addEventListener("mousedown", onMouse, true);
 }
 
 function stop() {
@@ -38,6 +40,7 @@ function stop() {
   offEscape?.();
   offEscape = null;
   window.removeEventListener("keydown", onKey, true);
+  window.removeEventListener("mousedown", onMouse, true);
 }
 
 // the page stays mounted under the unsaved prompt; its Enter must not be bound
@@ -49,8 +52,20 @@ function onKey(e: KeyboardEvent) {
   if (e.key === "Escape") return; // onEscape cancels
   e.preventDefault();
   e.stopPropagation();
+  capture(comboFromEvent(e));
+}
+
+// only the side buttons bind; other clicks work as usual
+function onMouse(e: MouseEvent) {
+  const key = mouseKey(e.button);
+  if (!key) return;
+  e.preventDefault();
+  e.stopPropagation();
+  capture(comboFromEvent({ key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey }));
+}
+
+function capture(raw: string | null) {
   const id = listening.value!;
-  const raw = comboFromEvent(e);
   const combo = raw && bindableCombo(id, raw);
   if (!combo) return;
   stop();
