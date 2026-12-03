@@ -47,6 +47,19 @@ describe("Titlebar", () => {
     expect(w.find(".tb-sidebar").attributes("disabled")).toBeUndefined();
   });
 
+  it("home, back and forward are disabled while settings is open", async () => {
+    const props = { sidebarOpen: true, canBack: true, canForward: true, canHome: true };
+    const w = mount(Titlebar, { props: { ...props, settingsOpen: true } });
+    for (const c of [".tb-home", ".tb-back", ".tb-forward"]) {
+      expect(w.find(c).attributes("disabled")).toBeDefined();
+      expect(w.find(c).attributes("inert")).toBeDefined();
+    }
+    await w.setProps({ settingsOpen: false });
+    for (const c of [".tb-home", ".tb-back", ".tb-forward"]) {
+      expect(w.find(c).attributes("disabled")).toBeUndefined();
+    }
+  });
+
   it("has a drag region", () => {
     const w = mount(Titlebar, { props: { sidebarOpen: true } });
     expect(w.find("[data-tauri-drag-region]").exists()).toBe(true);

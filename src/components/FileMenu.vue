@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
 import { settings } from "../composables/settings";
 import { onEscape } from "../composables/dialogStack";
 import { extOf } from "../composables/useImageSave";
@@ -38,8 +38,24 @@ const deleting = ref(false);
 const dismiss = () => {
   if (!deleting.value) emit("close");
 };
+// opened near an edge, the menu (or the pill) is pulled back inside the window
+const MARGIN = 4;
+const box = ref<HTMLElement | null>(null);
+const pos = ref({ left: props.x, top: props.y });
+function place() {
+  const el = box.value;
+  const w = el?.offsetWidth ?? 0;
+  const h = el?.offsetHeight ?? 0;
+  pos.value = {
+    left: Math.max(MARGIN, Math.min(props.x, window.innerWidth - w - MARGIN)),
+    top: Math.max(MARGIN, Math.min(props.y, window.innerHeight - h - MARGIN)),
+  };
+}
+watch([() => props.x, () => props.y, confirming], place, { flush: "post" });
+
 let offEscape: (() => void) | null = null;
 onMounted(() => {
+  place();
   window.addEventListener("pointerdown", dismiss);
   offEscape = onEscape(dismiss);
 });
@@ -87,8 +103,9 @@ function onDelete() {
 <template>
   <div
     v-if="!confirming && !deleting"
+    ref="box"
     class="context-menu"
-    :style="{ left: x + 'px', top: y + 'px' }"
+    :style="{ left: pos.left + 'px', top: pos.top + 'px' }"
     @pointerdown.stop
   >
     <template v-if="kind === 'folder'">
@@ -126,8 +143,9 @@ function onDelete() {
   </div>
   <div
     v-else-if="!deleting"
+    ref="box"
     class="confirm-pop tree-confirm"
-    :style="{ left: x + 'px', top: y + 'px' }"
+    :style="{ left: pos.left + 'px', top: pos.top + 'px' }"
     @pointerdown.stop
   >
     <span class="confirm-text">Are you sure?</span>

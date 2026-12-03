@@ -45,8 +45,8 @@ const win = getCurrentWindow();
     <div class="tb-sep" />
     <button
       class="tb-icon tb-nav tb-home"
-      :disabled="locked || !canHome"
-      :inert="locked || !canHome || undefined"
+      :disabled="locked || settingsOpen || !canHome"
+      :inert="locked || settingsOpen || !canHome || undefined"
       title="Home"
       @click="$emit('home')"
     >
@@ -54,8 +54,8 @@ const win = getCurrentWindow();
     </button>
     <button
       class="tb-icon tb-nav tb-back"
-      :disabled="locked || !canBack"
-      :inert="locked || !canBack || undefined"
+      :disabled="locked || settingsOpen || !canBack"
+      :inert="locked || settingsOpen || !canBack || undefined"
       :title="'Back' + keyHint('back')"
       @click="$emit('back')"
     >
@@ -63,8 +63,8 @@ const win = getCurrentWindow();
     </button>
     <button
       class="tb-icon tb-nav tb-forward"
-      :disabled="locked || !canForward"
-      :inert="locked || !canForward || undefined"
+      :disabled="locked || settingsOpen || !canForward"
+      :inert="locked || settingsOpen || !canForward || undefined"
       :title="'Forward' + keyHint('forward')"
       @click="$emit('forward')"
     >

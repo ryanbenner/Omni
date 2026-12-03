@@ -91,4 +91,37 @@ describe("FileMenu", () => {
     expect(w.emitted("deleted")).toEqual([["C:\dir\a.png"]]);
     expect(w.emitted("close")).toHaveLength(1);
   });
+
+  it("a menu opened near the window edge is pulled back inside it", async () => {
+    // jsdom has no layout: give the menu and the pill a real size
+    const w0 = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!;
+    const h0 = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!;
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", { get: () => 150, configurable: true });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { get: () => 120, configurable: true });
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 768);
+    try {
+      const w = mount(FileMenu, {
+        props: { x: 1000, y: 700, path: "C:\\dir\\a.png", name: "a.png", kind: "file", pinned: false },
+      });
+      await flushPromises();
+      const style = (sel: string) => (w.find(sel).element as HTMLElement).style;
+      expect(style(".context-menu").left).toBe("870px");
+      expect(style(".context-menu").top).toBe("644px");
+      // the delete pill takes the same place and is kept inside too
+      await item(w, "Delete").trigger("click");
+      await flushPromises();
+      expect(style(".confirm-pop").left).toBe("870px");
+      expect(style(".confirm-pop").top).toBe("644px");
+      // a menu with room stays where it was opened
+      await w.setProps({ x: 10, y: 20 });
+      await flushPromises();
+      expect(style(".confirm-pop").left).toBe("10px");
+      expect(style(".confirm-pop").top).toBe("20px");
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, "offsetWidth", w0);
+      Object.defineProperty(HTMLElement.prototype, "offsetHeight", h0);
+      vi.unstubAllGlobals();
+    }
+  });
 });

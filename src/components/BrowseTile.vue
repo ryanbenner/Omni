@@ -49,6 +49,12 @@ const duration = computed(() =>
     : null,
 );
 
+// the cached jpg can vanish (startup eviction) after lookup returned it:
+// a picture that fails to load shows the icon instead
+const broken = ref(false);
+watch(() => props.thumb?.src, () => (broken.value = false));
+const pic = computed(() => (broken.value ? null : props.thumb));
+
 const input = ref<HTMLInputElement | null>(null);
 const draft = ref("");
 watch(
@@ -78,7 +84,7 @@ watch(
   >
     <template v-if="kind === 'file'">
       <div class="thumb">
-        <img v-if="thumb" :src="thumb.src" alt="" decoding="async" draggable="false" />
+        <img v-if="pic" :src="pic.src" alt="" decoding="async" draggable="false" @error="broken = true" />
         <i v-else class="ph type-icon" :class="typeIcon" />
         <span v-if="duration" class="duration">{{ duration }}</span>
       </div>
@@ -98,11 +104,11 @@ watch(
     <template v-else>
       <div class="cover">
         <div v-if="kind === 'folder'" class="tab" />
-        <div class="pic" :class="{ shaded: thumb && count !== null, tabbed: kind === 'folder' }">
-          <img v-if="thumb" :src="thumb.src" alt="" decoding="async" draggable="false" />
+        <div class="pic" :class="{ shaded: pic && count, tabbed: kind === 'folder' }">
+          <img v-if="pic" :src="pic.src" alt="" decoding="async" draggable="false" @error="broken = true" />
           <i v-else class="ph type-icon" :class="kind === 'drive' ? 'ph-hard-drives' : 'ph-folder'" />
         </div>
-        <span v-if="count !== null" class="count">{{ count }}</span>
+        <span v-if="count" class="count">{{ count }}</span>
       </div>
       <div class="tile-label folder-label" :title="name">{{ name }}</div>
     </template>
