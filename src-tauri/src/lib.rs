@@ -32,6 +32,7 @@ pub fn run() {
             scan::scan_media,
             browse::list_drives,
             browse::read_dir_entries,
+            browse::folder_summaries,
             browse::delete_file,
             browse::rename_file,
             browse::copy_file_to_clipboard,

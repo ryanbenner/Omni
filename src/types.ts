@@ -62,6 +62,12 @@ export interface DirListing {
   files: MediaItem[];
 }
 
+export interface FolderSummary {
+  path: string;
+  count: number;
+  cover: MediaItem | null;
+}
+
 export interface Pin {
   path: string;
   name: string;
