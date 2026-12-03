@@ -44,7 +44,7 @@ const win = getCurrentWindow();
     </button>
     <div class="tb-sep" />
     <button
-      class="tb-icon tb-home"
+      class="tb-icon tb-nav tb-home"
       :disabled="locked || !canHome"
       :inert="locked || !canHome || undefined"
       title="Home"
@@ -53,7 +53,7 @@ const win = getCurrentWindow();
       <i class="ph ph-house" />
     </button>
     <button
-      class="tb-icon tb-back"
+      class="tb-icon tb-nav tb-back"
       :disabled="locked || !canBack"
       :inert="locked || !canBack || undefined"
       :title="'Back' + keyHint('back')"
@@ -62,7 +62,7 @@ const win = getCurrentWindow();
       <i class="ph ph-arrow-left" />
     </button>
     <button
-      class="tb-icon tb-forward"
+      class="tb-icon tb-nav tb-forward"
       :disabled="locked || !canForward"
       :inert="locked || !canForward || undefined"
       :title="'Forward' + keyHint('forward')"
@@ -138,14 +138,18 @@ const win = getCurrentWindow();
   flex: none;
   background: var(--color-neutral-800);
 }
-.tb-icon:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-.tb-icon:hover:not(:disabled),
+.tb-icon:hover,
 .tb-icon.active {
   background: var(--color-neutral-900);
   color: var(--color-accent-300);
+}
+.tb-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.tb-nav:disabled:hover {
+  background: none;
+  color: var(--color-neutral-400);
 }
 .tb-brand {
   display: flex;
