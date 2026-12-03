@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, enableAutoUnmount } from "@vue/test-utils";
 import SortControl from "../SortControl.vue";
 import type { SortMode } from "../../composables/sortOrder";
@@ -62,6 +62,29 @@ describe("SortControl", () => {
     }
     expect(w.find(".sort-value .sort-text").text()).toBe("Most Recent");
     expect(w.find(".sort-option .sort-text").text()).toBe("A-Z");
+  });
+
+  it("unmounted while open, it leaves no escape or press listeners behind", async () => {
+    const w = open();
+    await w.find(".sort-value").trigger("click");
+    w.unmount();
+    const seen = vi.fn();
+    window.addEventListener("keydown", seen);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    window.removeEventListener("keydown", seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it("a press inside keeps it open but still reaches the window, so other menus close", async () => {
+    const w = open();
+    await w.find(".sort-value").trigger("click");
+    const seen = vi.fn();
+    window.addEventListener("pointerdown", seen);
+    w.find(".sort-label").element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    window.removeEventListener("pointerdown", seen);
+    await w.vm.$nextTick();
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(w.find(".sort-option").exists()).toBe(true);
   });
 
   it("the compartment hangs from the value section", async () => {

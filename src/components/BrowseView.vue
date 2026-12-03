@@ -70,11 +70,11 @@ const folderEntries = computed<Entry[]>(() => {
   if (props.location.kind === "drives") return props.drives.map((d) => ({ kind: "drive", ...d }));
   const folders = listing.value?.folders ?? [];
   const mode = settings.general.sortBy;
-  // most recent orders folders by their dates: until those are in, showing
-  // them a-z would only shuffle them a moment later
-  if (mode === "recent" && !folders.every((f) => dated.value.has(f.path))) return [];
+  // most recent orders folders by their dates: a folder waits for its own,
+  // since showing it a-z would only move it a moment later
+  const shown = mode === "recent" ? folders.filter((f) => dated.value.has(f.path)) : folders;
   const latest = (p: string) => summaries.value.get(p)?.latest ?? null;
-  return sortFolders(folders, mode, latest).map((f) => ({ kind: "folder", ...f }));
+  return sortFolders(shown, mode, latest).map((f) => ({ kind: "folder", ...f }));
 });
 const fileEntries = computed<Entry[]>(() =>
   sortFiles(listing.value?.files ?? [], settings.general.sortBy).map((item) => ({

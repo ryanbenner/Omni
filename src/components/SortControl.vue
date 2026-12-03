@@ -9,22 +9,28 @@ const emit = defineEmits<{ "update:modelValue": [mode: SortMode] }>();
 const LABELS: Record<SortMode, string> = { az: "A-Z", recent: "Most Recent" };
 const other = (m: SortMode): SortMode => (m === "az" ? "recent" : "az");
 
+const root = ref<HTMLElement | null>(null);
 const open = ref(false);
 const close = () => (open.value = false);
+// presses inside still reach the window, so other open menus close
+const onPress = (e: PointerEvent) => {
+  if (!(e.target instanceof Node && root.value?.contains(e.target))) close();
+};
 
 // listeners only while open: a press anywhere else or escape closes it
 let offEscape: (() => void) | null = null;
+function unlisten() {
+  window.removeEventListener("pointerdown", onPress);
+  offEscape?.();
+  offEscape = null;
+}
 watch(open, (on) => {
-  if (on) {
-    window.addEventListener("pointerdown", close);
-    offEscape = onEscape(close);
-  } else {
-    window.removeEventListener("pointerdown", close);
-    offEscape?.();
-    offEscape = null;
-  }
+  if (!on) return unlisten();
+  window.addEventListener("pointerdown", onPress);
+  offEscape = onEscape(close);
 });
-onUnmounted(close);
+// watchers are already stopped by unmount, so this can't go through open
+onUnmounted(unlisten);
 
 function pick(mode: SortMode) {
   emit("update:modelValue", mode);
@@ -33,7 +39,7 @@ function pick(mode: SortMode) {
 </script>
 
 <template>
-  <div class="sort-control" :class="{ open }" @pointerdown.stop>
+  <div ref="root" class="sort-control" :class="{ open }">
     <span class="sort-label">Sort By:</span>
     <div class="sort-value-wrap">
       <button class="sort-value" :aria-expanded="open" @click="open = !open">

@@ -476,6 +476,22 @@ describe("BrowseView sort order", () => {
     expect(order(w)).toEqual(["Apex", "Cyberpunk", "Borderlands"]);
   });
 
+  it("a folder that turns up mid-session waits alone; the dated ones stay put", async () => {
+    settings.general.sortBy = "recent";
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "folder_summaries" ? [summary("Apex", 1), summary("Cyberpunk", 9)] : []),
+    );
+    const { w, tree } = await open(SORTED);
+    const held = holdSummaries();
+    const deadlock = { path: `${DIR}\\Deadlock`, name: "Deadlock" };
+    tree.current.value = { ...SORTED, folders: [...SORTED.folders, deadlock] };
+    await flushPromises();
+    expect(order(w)).toEqual(["Cyberpunk", "Apex", "Borderlands", "b.mp4", "C.mp4", "a.mp4"]);
+    held.answer([summary("Apex", 1), summary("Cyberpunk", 9), summary("Deadlock", 20)]);
+    await flushPromises();
+    expect(order(w).slice(0, 4)).toEqual(["Deadlock", "Cyberpunk", "Apex", "Borderlands"]);
+  });
+
   it("switching the order rearranges tiles without reading the disk again", async () => {
     invokeMock.mockImplementation((cmd: string) =>
       Promise.resolve(cmd === "folder_summaries" ? [summary("Apex", 1), summary("Cyberpunk", 9)] : []),
