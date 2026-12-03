@@ -24,14 +24,15 @@ import BrowseView from "../BrowseView.vue";
 
 const DIR = "C:\\Videos\\Rocket League";
 
-function file(name: string, kind: MediaItem["kind"] = "video"): MediaItem {
-  return { path: `${DIR}\\${name}`, name, kind, mtime: 1, size: 10 };
+function file(name: string, kind: MediaItem["kind"] = "video", mtime = 1): MediaItem {
+  return { path: `${DIR}\\${name}`, name, kind, mtime, size: 10 };
 }
 
+// newest first, as the backend lists them; the "BrowseView" tests run in that order
 const FILES = [
-  file("Rocket League 2026.10.04 - 21.22.07.DVR.mp4"),
-  file("shot.png", "image"),
-  file("notes.pdf", "pdf"),
+  file("Rocket League 2026.10.04 - 21.22.07.DVR.mp4", "video", 3),
+  file("shot.png", "image", 2),
+  file("notes.pdf", "pdf", 1),
 ];
 const FIXTURE: DirListing = {
   folders: [
@@ -119,6 +120,7 @@ describe("BrowseView", () => {
     cancelMock.mockReset();
     inView = () => true;
     settings.general.confirmDelete = true;
+    settings.general.sortBy = "recent";
     vi.stubGlobal("IntersectionObserver", FakeObserver);
     Element.prototype.scrollIntoView = vi.fn();
     document.body.innerHTML = "";
@@ -375,5 +377,114 @@ describe("BrowseView", () => {
     await tiles(w)[1].trigger("contextmenu", { clientX: 5, clientY: 6 });
     await w.findAll(".menu-item").find((m) => m.text() === "Pin folder")!.trigger("click");
     expect(tree.addPin).toHaveBeenCalledWith(`${DIR}\\Saves`, "Saves");
+  });
+});
+
+describe("BrowseView sort order", () => {
+  const SORTED: DirListing = {
+    // the backend lists folders a-z and files newest first
+    folders: [
+      { path: `${DIR}\\Apex`, name: "Apex" },
+      { path: `${DIR}\\Borderlands`, name: "Borderlands" },
+      { path: `${DIR}\\Cyberpunk`, name: "Cyberpunk" },
+    ],
+    files: [
+      { path: `${DIR}\\b.mp4`, name: "b.mp4", kind: "video", mtime: 3, size: 1 },
+      { path: `${DIR}\\C.mp4`, name: "C.mp4", kind: "video", mtime: 2, size: 1 },
+      { path: `${DIR}\\a.mp4`, name: "a.mp4", kind: "video", mtime: 1, size: 1 },
+    ],
+  };
+  const summary = (name: string, latest: number | null) => ({
+    path: `${DIR}\\${name}`,
+    count: latest === null ? 0 : 1,
+    cover: null,
+    latest,
+  });
+  const order = (w: Awaited<ReturnType<typeof open>>["w"]) =>
+    w.findAll(".tile").map((t) => t.attributes("data-path")!.split("\\").pop());
+  // folder_summaries answers when the test says so
+  function holdSummaries() {
+    let answer!: (v: unknown) => void;
+    let fail!: (e: unknown) => void;
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "folder_summaries"
+        ? new Promise((res, rej) => {
+            answer = res;
+            fail = rej;
+          })
+        : Promise.resolve([]),
+    );
+    return { answer: (v: unknown) => answer(v), fail: (e: unknown) => fail(e) };
+  }
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue([]);
+    requestThumbMock.mockReset();
+    requestThumbMock.mockResolvedValue(null);
+    inView = () => true;
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    Element.prototype.scrollIntoView = vi.fn();
+    document.body.innerHTML = "";
+    settings.general.sortBy = "az";
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    settings.general.sortBy = "az";
+  });
+
+  it("a-z puts folder and file tiles in name order", async () => {
+    const { w } = await open(SORTED);
+    expect(order(w)).toEqual(["Apex", "Borderlands", "Cyberpunk", "a.mp4", "b.mp4", "C.mp4"]);
+  });
+
+  it("most recent waits for folder dates, then puts the newest-clipped game first", async () => {
+    settings.general.sortBy = "recent";
+    const held = holdSummaries();
+    const { w } = await open(SORTED);
+    // files are newest first straight away; folders wait for their dates
+    expect(order(w)).toEqual(["b.mp4", "C.mp4", "a.mp4"]);
+    held.answer([summary("Apex", 5), summary("Borderlands", null), summary("Cyberpunk", 9)]);
+    await flushPromises();
+    expect(order(w)).toEqual(["Cyberpunk", "Apex", "Borderlands", "b.mp4", "C.mp4", "a.mp4"]);
+  });
+
+  it("most recent shows folders a-z when their dates can't be read", async () => {
+    settings.general.sortBy = "recent";
+    const held = holdSummaries();
+    const { w } = await open(SORTED);
+    held.fail("unreadable");
+    await flushPromises();
+    expect(order(w).slice(0, 3)).toEqual(["Apex", "Borderlands", "Cyberpunk"]);
+  });
+
+  it("the last folder's dates never order the next folder's tiles", async () => {
+    settings.general.sortBy = "recent";
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "folder_summaries" ? [summary("Apex", 1), summary("Cyberpunk", 9)] : []),
+    );
+    const { w, tree } = await open(SORTED);
+    expect(order(w).slice(0, 3)).toEqual(["Cyberpunk", "Apex", "Borderlands"]);
+    // the next folder holds folders of the same paths, but its dates are still on the way
+    const held = holdSummaries();
+    tree.current.value = { folders: SORTED.folders, files: [] };
+    await w.setProps({ location: { kind: "folder", path: `${DIR}\\next` } });
+    await flushPromises();
+    expect(order(w)).toEqual([]);
+    held.answer([summary("Apex", 9), summary("Cyberpunk", 1)]);
+    await flushPromises();
+    expect(order(w)).toEqual(["Apex", "Cyberpunk", "Borderlands"]);
+  });
+
+  it("switching the order rearranges tiles without reading the disk again", async () => {
+    invokeMock.mockImplementation((cmd: string) =>
+      Promise.resolve(cmd === "folder_summaries" ? [summary("Apex", 1), summary("Cyberpunk", 9)] : []),
+    );
+    const { w } = await open(SORTED);
+    const calls = invokeMock.mock.calls.length;
+    settings.general.sortBy = "recent";
+    await flushPromises();
+    expect(order(w)).toEqual(["Cyberpunk", "Apex", "Borderlands", "b.mp4", "C.mp4", "a.mp4"]);
+    expect(invokeMock.mock.calls.length).toBe(calls);
   });
 });

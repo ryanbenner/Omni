@@ -5,6 +5,7 @@ import { TREE_KEY } from "../composables/treeContext";
 import { cancel, cancelAll, requestThumb, type ThumbResult } from "../composables/thumbnails";
 import { renamePath } from "../composables/fileActions";
 import { settings } from "../composables/settings";
+import { sortFiles, sortFolders } from "../composables/sortOrder";
 import type { Location } from "../composables/history";
 import type { DriveInfo, FolderSummary, MediaItem } from "../types";
 import BrowseTile from "./BrowseTile.vue";
@@ -60,10 +61,21 @@ const counts = computed(() => {
 
 const folderEntries = computed<Entry[]>(() => {
   if (props.location.kind === "drives") return props.drives.map((d) => ({ kind: "drive", ...d }));
-  return listing.value?.folders.map((f) => ({ kind: "folder", ...f })) ?? [];
+  const folders = listing.value?.folders ?? [];
+  const mode = settings.general.sortBy;
+  // most recent orders folders by their dates: until those are in, showing
+  // them a-z would only shuffle them a moment later
+  if (mode === "recent" && !folders.every((f) => dated.value.has(f.path))) return [];
+  const latest = (p: string) => summaries.value.get(p)?.latest ?? null;
+  return sortFolders(folders, mode, latest).map((f) => ({ kind: "folder", ...f }));
 });
-const fileEntries = computed<Entry[]>(
-  () => listing.value?.files.map((item) => ({ kind: "file", path: item.path, name: item.name, item })) ?? [],
+const fileEntries = computed<Entry[]>(() =>
+  sortFiles(listing.value?.files ?? [], settings.general.sortBy).map((item) => ({
+    kind: "file",
+    path: item.path,
+    name: item.name,
+    item,
+  })),
 );
 const entries = computed(() => [...folderEntries.value, ...fileEntries.value]);
 const indexOf = computed(() => new Map(entries.value.map((e, i) => [e.path, i])));
@@ -73,6 +85,8 @@ const thumbs = shallowReactive(new Map<string, ThumbResult | null>());
 const requested = new Map<string, string>(); // tile path -> the item key asked for
 const visible = new Set<string>();
 const summaries = shallowRef(new Map<string, FolderSummary>());
+// folders whose dates have been looked up, found or not, in this location
+const dated = shallowRef(new Set<string>());
 let gen = 0; // bumped per location so late results from the last one are dropped
 
 function thumbItem(e: Entry): MediaItem | null {
@@ -127,9 +141,11 @@ async function fetchSummaries() {
     });
     if (token !== summaryToken) return;
     summaries.value = new Map(list.map((s) => [s.path, s]));
+    dated.value = new Set([...dated.value, ...paths]);
     for (const p of visible) want(p);
   } catch {
-    // no summaries: folders show as plain tiles
+    // no summaries: folders show as plain tiles, undated
+    if (token === summaryToken) dated.value = new Set([...dated.value, ...paths]);
   }
 }
 
@@ -146,6 +162,7 @@ watch(
     thumbs.clear();
     requested.clear();
     summaries.value = new Map();
+    dated.value = new Set();
     focusPath.value = null;
     menu.value = null;
     renaming.value = null;
