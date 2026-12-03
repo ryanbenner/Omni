@@ -11,7 +11,7 @@ import { keyHint } from "../composables/keymap";
 import { onEscape } from "../composables/dialogStack";
 
 const props = defineProps<{ item: MediaItem; hasPrev?: boolean; hasNext?: boolean }>();
-const emit = defineEmits<{ navigate: [dir: -1 | 1]; collage: []; deleteFile: [] }>();
+const emit = defineEmits<{ navigate: [dir: -1 | 1]; collage: []; deleteFile: []; back: [] }>();
 
 function navClick(dir: -1 | 1, e: MouseEvent) {
   emit("navigate", dir);
@@ -201,6 +201,9 @@ defineExpose({ handleAction });
     @pointercancel="onPointerUp"
     @contextmenu="onContextMenu"
   >
+    <button class="back-btn" title="Back to folder" @click="emit('back')">
+      <i class="ph ph-arrow-left" />
+    </button>
     <div v-if="failed" class="image-error">
       <p>Couldn't display {{ item.name }}.</p>
       <p class="hint">
@@ -323,6 +326,27 @@ defineExpose({ handleAction });
   color: var(--color-neutral-500);
   max-width: 40ch;
   text-align: center;
+}
+.back-btn {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  z-index: 6;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #17181ad9;
+  border: 1px solid var(--color-neutral-900);
+  backdrop-filter: blur(8px);
+  color: var(--color-neutral-400);
+  cursor: pointer;
+  font-size: 16px;
+}
+.back-btn:hover {
+  color: var(--color-accent-200);
+  background: var(--color-accent-900);
 }
 .nav-arrow {
   position: absolute;

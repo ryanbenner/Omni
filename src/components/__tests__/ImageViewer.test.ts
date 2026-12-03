@@ -38,6 +38,14 @@ describe("ImageViewer pill", () => {
   });
 });
 
+describe("ImageViewer back button", () => {
+  it("the back button emits back", async () => {
+    const w = mount(ImageViewer, { props: { item } });
+    await w.find(".back-btn").trigger("click");
+    expect(w.emitted("back")).toHaveLength(1);
+  });
+});
+
 describe("ImageViewer zoom step", () => {
   beforeEach(() => {
     localStorage.clear();

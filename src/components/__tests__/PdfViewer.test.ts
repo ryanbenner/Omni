@@ -200,6 +200,15 @@ describe("PdfViewer loading", () => {
   });
 });
 
+describe("PdfViewer back button", () => {
+  it("the back button emits back", async () => {
+    const w = await mountViewer();
+    await w.find(".back-btn").trigger("click");
+    expect(w.emitted("back")).toHaveLength(1);
+    w.unmount();
+  });
+});
+
 describe("PdfViewer pixel ratio", () => {
   it("re-renders at the new ratio when the window moves to another display", async () => {
     const lists: { media: string; fire: () => void; removed: boolean }[] = [];

@@ -21,8 +21,8 @@ import { keyHint } from "../composables/keymap";
 import { onEscape } from "../composables/dialogStack";
 import { usePersistentVolume } from "../composables/usePersistentVolume";
 
-const props = defineProps<{ item: MediaItem; hasPrev?: boolean; hasNext?: boolean; showName?: boolean }>();
-const emit = defineEmits<{ deleteFile: []; clipSaved: [path: string]; navigate: [dir: -1 | 1] }>();
+const props = defineProps<{ item: MediaItem; hasPrev?: boolean; hasNext?: boolean }>();
+const emit = defineEmits<{ deleteFile: []; clipSaved: [path: string]; navigate: [dir: -1 | 1]; back: [] }>();
 
 function navClick(dir: -1 | 1, e: MouseEvent) {
   emit("navigate", dir);
@@ -231,7 +231,7 @@ const topGap = computed(() => {
   const rendered = Math.min(h, (w * n.h) / n.w);
   return (h - rendered) / 2;
 });
-const showName = computed(() => props.showName === true && topGap.value >= NAME_BAND_MIN);
+const showName = computed(() => topGap.value >= NAME_BAND_MIN);
 // a replace rewrites the file at the same path; the version query makes it a
 // new url so the element and webview's media cache drop the old bytes. the
 // asset protocol only reads the path, so the query never reaches the disk
@@ -734,10 +734,20 @@ const progress = computed(() =>
       <p v-if="failureHint" class="hint">{{ failureHint }}</p>
     </div>
     <div v-else ref="wrap" class="video-wrap">
-      <div v-if="showName || note" class="file-name">
-        <span v-if="showName" class="name-text">{{ item.name }}</span>
-        <span v-if="showName && note" class="name-dot">·</span>
-        <span v-if="note" class="name-note">{{ note }}</span>
+      <div class="top-left">
+        <div v-if="showName || note" class="file-name">
+          <span v-if="showName" class="name-text">{{ item.name }}</span>
+          <span v-if="showName && note" class="name-dot">·</span>
+          <span v-if="note" class="name-note">{{ note }}</span>
+        </div>
+        <button
+          class="back-btn"
+          :class="{ hidden: !controlsVisible }"
+          title="Back to folder"
+          @click="emit('back'); ($event.currentTarget as HTMLElement).blur()"
+        >
+          <i class="ph ph-arrow-left" />
+        </button>
       </div>
       <video
         ref="video"
@@ -940,12 +950,42 @@ const progress = computed(() =>
   height: 100%;
   object-fit: contain;
 }
-.file-name {
+.top-left {
   position: absolute;
   top: 8px;
   left: 12px;
   z-index: 5;
   max-width: 60%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  pointer-events: none;
+}
+.back-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  border-radius: 6px;
+  background: #141517b3;
+  border: 1px solid var(--color-neutral-900);
+  color: var(--color-neutral-400);
+  cursor: pointer;
+  font-size: 15px;
+  pointer-events: auto;
+  transition: opacity 0.2s;
+}
+.back-btn:hover {
+  color: var(--color-accent-300);
+  border-color: var(--color-accent-700);
+}
+.back-btn.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+.file-name {
+  max-width: 100%;
   display: flex;
   gap: 6px;
   white-space: nowrap;
