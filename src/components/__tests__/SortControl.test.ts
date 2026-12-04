@@ -51,15 +51,16 @@ describe("SortControl", () => {
     expect(w.emitted("update:modelValue")).toBeUndefined();
   });
 
-  it("value and option centre their text beside a caret-wide slot, so both share one centre", async () => {
+  it("the value centres beside its caret; the option has no caret, so it centres on the full width", async () => {
     const w = open("recent");
     await w.find(".sort-value").trigger("click");
-    for (const row of [w.find(".sort-value"), w.find(".sort-option")]) {
-      const parts = row.element.children;
-      expect(parts).toHaveLength(2);
-      expect(parts[0].classList.contains("sort-text")).toBe(true);
-      expect(parts[1].classList.contains("caret-slot")).toBe(true);
-    }
+    const value = w.find(".sort-value").element.children;
+    expect(value).toHaveLength(2);
+    expect(value[0].classList.contains("sort-text")).toBe(true);
+    expect(value[1].classList.contains("caret-slot")).toBe(true);
+    const option = w.find(".sort-option").element.children;
+    expect(option).toHaveLength(1);
+    expect(option[0].classList.contains("sort-text")).toBe(true);
     expect(w.find(".sort-value .sort-text").text()).toBe("Most Recent");
     expect(w.find(".sort-option .sort-text").text()).toBe("A-Z");
   });
