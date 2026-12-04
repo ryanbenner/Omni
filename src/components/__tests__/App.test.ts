@@ -1247,6 +1247,31 @@ describe("App navigation", () => {
     w.unmount();
   });
 
+  it("mouse back on a collage asks to leave it, like titlebar back", async () => {
+    const w = await mountApp();
+    await openFolder(w, "/p");
+    app(w).enterCollage([]);
+    await flushPromises();
+    wallSpies.requestLeave.mockResolvedValue(true);
+    window.dispatchEvent(new MouseEvent("mouseup", { button: 3 }));
+    await flushPromises();
+    expect(wallSpies.requestLeave).toHaveBeenCalled();
+    expect(w.find(".wall-stub").exists()).toBe(false);
+    expect(browse(w).props("location")).toEqual({ kind: "folder", path: "/p" });
+    w.unmount();
+  });
+
+  it("with back moved to a key, the side button no longer goes back", async () => {
+    settings.keybinds.back = "Backspace";
+    const w = await mountApp();
+    await app(w).openFile("/p/a.jpg");
+    await flushPromises();
+    window.dispatchEvent(new MouseEvent("mouseup", { button: 3 }));
+    await flushPromises();
+    expect(w.findComponent(Viewer).exists()).toBe(true);
+    w.unmount();
+  });
+
   it("a bound back key goes back from the browse screen", async () => {
     settings.keybinds.back = "Backspace";
     const w = await mountApp();

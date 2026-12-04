@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, provide, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { getMatches } from "@tauri-apps/plugin-cli";
 import { listen } from "@tauri-apps/api/event";
@@ -238,16 +238,6 @@ watch(nav.current, (loc) => {
   }
 });
 
-// the mouse's side buttons: 3 is back, 4 is forward
-function onMouseDown(e: MouseEvent) {
-  if (e.button === 3 || e.button === 4) e.preventDefault();
-}
-function onMouseUp(e: MouseEvent) {
-  if (settingsOpen.value) return;
-  if (e.button === 3) travel("back");
-  else if (e.button === 4) travel("forward");
-}
-
 function stored(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -332,8 +322,9 @@ const currentFolder = computed(() => folderOf(nav.current.value));
 const sidebarFile = computed(() => (nav.current.value?.kind === "file" ? nav.current.value.path : null));
 
 function applyApp(action: AppAction) {
-  if (collageOpen.value) return;
+  // travel knows how to leave a collage; prev and next mean nothing there
   if (action.type === "back" || action.type === "forward") travel(action.type);
+  else if (collageOpen.value) return;
   else if (action.type === "prevFile") list.prev();
   else if (action.type === "nextFile") list.next();
 }
@@ -474,8 +465,6 @@ onMounted(async () => {
     // the open tree resyncs itself; a hidden one still feeds the grid
     if (!sidebarOpen.value) tree.resync();
   });
-  window.addEventListener("mousedown", onMouseDown);
-  window.addEventListener("mouseup", onMouseUp);
   getCurrentWindow().onCloseRequested(async (e) => {
     // a settings prompt is waiting on an answer; nothing else may proceed
     if (settingsBlocked.value) {
@@ -510,11 +499,6 @@ onMounted(async () => {
   }
   if (!userOpened && !list.current.value && !collageOpen.value) await launch();
   if (!list.current.value && !collageOpen.value) checkResume();
-});
-
-onUnmounted(() => {
-  window.removeEventListener("mousedown", onMouseDown);
-  window.removeEventListener("mouseup", onMouseUp);
 });
 
 // a deleted folder can't be shown or opened: the view steps up to its parent

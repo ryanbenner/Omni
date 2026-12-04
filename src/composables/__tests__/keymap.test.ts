@@ -133,6 +133,12 @@ describe("keyHint", () => {
     }
   });
 
+  it("back and forward also work on the collage, keys and side buttons alike", () => {
+    settings.keybinds.forward = "Backspace";
+    expect(resolveKey(k("Mouse4"), "collage")).toEqual({ target: "app", action: { type: "back" } });
+    expect(resolveKey(k("Backspace"), "collage")).toEqual({ target: "app", action: { type: "forward" } });
+  });
+
   it("prev/next file keys do nothing on the browse screen", () => {
     expect(resolveKey(k("ArrowLeft"), "browse")).toBeNull();
     expect(resolveKey(k("ArrowRight"), "browse")).toBeNull();

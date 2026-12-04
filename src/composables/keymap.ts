@@ -1,5 +1,5 @@
 import type { ActionId } from "./keybinds";
-import { ACTIONS, SCOPE_SCREENS, comboFromEvent, formatCombo } from "./keybinds";
+import { ACTIONS, comboFromEvent, formatCombo, screensOf } from "./keybinds";
 import type { AppAction, StageKind, ViewerAction } from "../types";
 import { settings } from "./settings";
 
@@ -51,7 +51,7 @@ function findAction(combo: string, kind: StageKind, only?: readonly ActionId[]) 
   return ACTIONS.find(
     (a) =>
       (!only || only.includes(a.id)) &&
-      SCOPE_SCREENS[a.scope].includes(kind) &&
+      screensOf(a).includes(kind) &&
       settings.keybinds[a.id] === combo,
   )?.id;
 }

@@ -10,13 +10,18 @@ export interface ActionDef {
   scope: Scope;
   label: string;
   default: string | null;
+  // where it applies, when not just its scope's screens
+  screens?: readonly Screen[];
 }
+
+// back and forward also leave a collage, as titlebar back does
+const NAV_SCREENS: readonly Screen[] = ["video", "image", "pdf", "browse", "collage"];
 
 export const ACTIONS: readonly ActionDef[] = [
   { id: "prevFile", scope: "general", label: "Previous file", default: "ArrowLeft" },
   { id: "nextFile", scope: "general", label: "Next file", default: "ArrowRight" },
-  { id: "back", scope: "general", label: "Back", default: null },
-  { id: "forward", scope: "general", label: "Forward", default: null },
+  { id: "back", scope: "general", label: "Back", default: "Mouse4", screens: NAV_SCREENS },
+  { id: "forward", scope: "general", label: "Forward", default: "Mouse5", screens: NAV_SCREENS },
   { id: "playPause", scope: "video", label: "Play / pause", default: "Space" },
   { id: "seekBack", scope: "video", label: "Seek back", default: "q" },
   { id: "seekForward", scope: "video", label: "Seek forward", default: "e" },
@@ -67,6 +72,10 @@ export const SCOPE_SCREENS: Record<Scope, readonly Screen[]> = {
 };
 
 const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));
+
+export function screensOf(a: ActionDef): readonly Screen[] {
+  return a.screens ?? SCOPE_SCREENS[a.scope];
+}
 const SEEK: readonly ActionId[] = ["seekBack", "seekForward"];
 const STEP: readonly ActionId[] = ["stepBack", "stepForward"];
 
@@ -94,6 +103,11 @@ export function comboFromEvent(e: {
   );
 }
 
+// the side buttons bind like keys: button 3 is the back button, 4 forward
+export function mouseKey(button: number): string | null {
+  return button === 3 ? "Mouse4" : button === 4 ? "Mouse5" : null;
+}
+
 // the key part may itself be "+", so peel modifiers off the front only
 function splitCombo(combo: string): { mods: string; key: string } {
   const mods = /^(?:ctrl\+)?(?:alt\+)?(?:shift\+)?/.exec(combo)![0];
@@ -108,6 +122,8 @@ const KEY_LABELS: Record<string, string> = {
   PageUp: "PgUp",
   PageDown: "PgDn",
   Escape: "Esc",
+  Mouse4: "Mouse 4",
+  Mouse5: "Mouse 5",
 };
 
 export function formatCombo(combo: string): string {
@@ -134,16 +150,16 @@ function occupied(id: ActionId, combo: string): string[] {
   return [combo, mods.includes("shift+") ? combo : `${mods}shift+${key}`];
 }
 
-function sharesScreen(a: Scope, b: Scope): boolean {
-  return SCOPE_SCREENS[a].some((s) => SCOPE_SCREENS[b].includes(s));
+function sharesScreen(a: ActionDef, b: ActionDef): boolean {
+  return screensOf(a).some((s) => screensOf(b).includes(s));
 }
 
 export function findConflict(binds: Keybinds, id: ActionId, combo: string): ActionId | null {
   const mine = occupied(id, combo);
-  const scope = BY_ID.get(id)!.scope;
+  const def = BY_ID.get(id)!;
   for (const other of ACTIONS) {
     const bound = binds[other.id];
-    if (other.id === id || bound === null || !sharesScreen(scope, other.scope)) continue;
+    if (other.id === id || bound === null || !sharesScreen(def, other)) continue;
     if (occupied(other.id, bound).some((c) => mine.includes(c))) return other.id;
   }
   return null;
@@ -168,7 +184,10 @@ export function validateKeybinds(saved: unknown): Keybinds {
   if (typeof saved !== "object" || saved === null) return defaults;
   const src = saved as Record<string, unknown>;
   const out = Object.fromEntries(ACTIONS.map((a) => [a.id, null])) as Keybinds;
-  for (const a of ACTIONS) {
+  // actions that reach beyond their scope go last: a save from before they did
+  // may share a key with an action on the extra screen, and that action keeps it
+  const order = [...ACTIONS.filter((a) => !a.screens), ...ACTIONS.filter((a) => a.screens)];
+  for (const a of order) {
     const v = src[a.id];
     const ok =
       v === null ||

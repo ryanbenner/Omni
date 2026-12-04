@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted } from "vue";
 import { resolveKey, type Command } from "./keymap";
+import { mouseKey } from "./keybinds";
 import type { StageKind } from "../types";
 
 // shortcuts must not fire while the user types in a text field
@@ -16,7 +17,7 @@ function isTyping(e: KeyboardEvent): boolean {
 export function useKeyboard(
   kind: () => StageKind | null,
   handler: (cmd: Command) => void,
-  // gates keydown only: keyup must still run so a held step key releases
+  // gates keydown and side buttons: keyup must still run so a held step key releases
   enabled: () => boolean = () => true,
 ) {
   // held step keys by physical key: the character can change mid-hold (shift released)
@@ -53,14 +54,36 @@ export function useKeyboard(
   function onBlur() {
     for (const code of [...held.keys()]) release(code);
   }
+  // the side buttons would otherwise navigate the webview itself, bound or not
+  function onMousedown(e: MouseEvent) {
+    if (mouseKey(e.button)) e.preventDefault();
+  }
+  function onMouseup(e: MouseEvent) {
+    const key = mouseKey(e.button);
+    if (!key || !enabled()) return;
+    const cmd = resolveKey(
+      { key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey },
+      kind(),
+    );
+    if (!cmd) return;
+    handler(cmd);
+    // a button can't be held like a key: one press is one step
+    if (cmd.target === "viewer" && cmd.action.type === "stepStart") {
+      handler({ target: "viewer", action: { type: "stepStop", direction: cmd.action.direction } });
+    }
+  }
   onMounted(() => {
     window.addEventListener("keydown", onKeydown);
     window.addEventListener("keyup", onKeyup);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("mousedown", onMousedown);
+    window.addEventListener("mouseup", onMouseup);
   });
   onUnmounted(() => {
     window.removeEventListener("keydown", onKeydown);
     window.removeEventListener("keyup", onKeyup);
     window.removeEventListener("blur", onBlur);
+    window.removeEventListener("mousedown", onMousedown);
+    window.removeEventListener("mouseup", onMouseup);
   });
 }

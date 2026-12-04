@@ -47,10 +47,8 @@ function pick(mode: SortMode) {
         <i class="ph caret-slot" :class="open ? 'ph-caret-up' : 'ph-caret-down'" />
       </button>
       <div v-if="open" class="sort-menu">
-        <!-- an empty slot under the caret keeps the option on the value's centre -->
         <button class="sort-option" @click="pick(other(props.modelValue))">
           <span class="sort-text">{{ LABELS[other(props.modelValue)] }}</span>
-          <span class="caret-slot" />
         </button>
       </div>
     </div>
@@ -139,7 +137,9 @@ function pick(mode: SortMode) {
   border-radius: 0 0 6px 6px;
   background: var(--fill);
 }
+/* no caret here, so the option centres on the whole width */
 .sort-option {
+  padding: 0 8px;
   border-radius: 0 0 5px 5px;
 }
 </style>
